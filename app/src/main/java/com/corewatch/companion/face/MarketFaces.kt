@@ -100,17 +100,19 @@ class MarketFaces(private val context: Context) {
     companion object {
         private const val UI = 2560
         /** Raise by 1 whenever anything in assets/faces/ changes. */
-        private const val BUNDLE_VERSION = 15
+        private const val BUNDLE_VERSION = 24
 
         /** The [BUNDLE_VERSION] that brought [NEW_FACES]. It stays when a later version only rebuilds faces. */
-        private const val NEW_SINCE = 14
+        private const val NEW_SINCE = 24
 
         /** The newest faces, in the order the gallery shows them. */
         private val NEW_FACES = listOf(
-            "Duo Live Coral", "Orbit Live Cyan", "Cloud Live Pink", "Garden Live Candy",
-            "Pansy Live Blue", "Meadow Live Sun", "Poppy Live Gold", "Daisy Live Pink",
-            "Duo Live Lime", "Orbit Live Amber", "Cloud Live Mint", "Garden Live Night",
-            "Pansy Live Peach", "Meadow Live Ice", "Poppy Live Violet", "Daisy Live White",
+            "Week Strip", "Twelve Rays", "Bar Field", "Side Rings", "Green Slider", "Red Column",
+            "Pie Clock", "Red Hand", "Thin Red", "Blue Arrow", "Orange Minute", "Word Stack",
+            "Word List", "Night Scale", "Two Routes", "Blue Crescent", "Night Arc", "Yellow Needle",
+            "Split Line", "Dot Rows", "Red Moon", "Violet Ring", "Triple Stripe", "Red Outline",
+            "Subdial Snow", "Subdial Jet", "Subdial Steel", "Go Green", "Go Orange", "Petal Rose",
+            "Petal Silver",
         )
 
         /** True for the faces that came with the latest version of the app. */

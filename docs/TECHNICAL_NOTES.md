@@ -20,6 +20,63 @@ new chat. Start a new chat with: *"Read docs/TECHNICAL_NOTES.md and continue"*.
 
 ## Status (25 Dec 2026)
 
+**25 Dec: 31 faces after the user's seventh set of photos (version 1.9.8).** `tools/face/designs17.py` (15) and `designs18.py` (16): Week Strip, Twelve Rays, Bar Field, Side Rings, Green Slider, Red Column, Pie Clock, Red Hand, Thin Red, Blue Arrow, Orange Minute, Word Stack, Word List, Night Scale, Two Routes, Blue Crescent, Night Arc, Yellow Needle, Split Line, Dot Rows, Red Moon, Violet Ring, Triple Stripe, Red Outline, Subdial Snow, Subdial Jet, Subdial Steel, Go Green, Go Orange, Petal Rose, Petal Silver.
+- **A digit needn't look like one:** a field draws picture n for the digit n. Pies (Pie Clock), bars (Bar Field), dots (Dot Rows) and number words (Word Stack, Word List) are exact and live this way.
+- **Digits below each other** (`stacked` in designs17.py: Red Column, Word Stack, Word List): the field is drawn twice, side by side as always, and a black patch hides the digit that is not wanted. The column needs its own width free on both sides.
+  **Not tried on the watch.** If it draws the fields after the patches, the hidden digits show up.
+- **Replaced,** because the watch has no such value: month names and the dates of other weekdays by day/month and weekday, distance and sleep by steps, kcal, heart rate or battery, the train lines of Two Routes by battery and seconds, the calendar entry of
+  Violet Ring by steps and kcal, the phone battery of Triple Stripe by the weekday, the year of Red Outline by seconds. The small dials of the Subdial faces show seconds, battery and weekday.
+- **Not live:** the green arc of Two Routes, the top scale of Triple Stripe, the ring round the kcal of Side Rings.
+- `BUNDLE_VERSION` 24, 281 faces in the library on the phone. All 31 pass `check_ui.py`. Not yet looked at on the watch.
+
+**25 Dec: eight faces after the user's sixth set of photos (version 1.9.7).** `tools/face/designs16.py`: Yellow Minutes, Dot Vortex, Green Bokeh, Time Spokes, Day Spokes, Activity Arcs, Deep Blue, Heart Glow. One of the eight photos was Volt Pill's again, one became two faces (Spokes).
+- **Live:** every number. Replaced, because the watch has no such value: temperature by battery, depth by heart rate, dive time by kcal, hours stood by battery, exercise minutes by seconds, page dots by the weekday, the older heart reading by steps.
+- **Time Spokes:** the photo's rings fill up to the time; no element does that. Three rings of bars turn as hands instead, brightest at the time and fading behind it. The largest picture is 238 x 238: **untested trick**, as in Ring Minutes Turn.
+  Day Spokes is the same design without it: still rings, red bars for minute and second, the inner ring is the battery.
+- **Overlapping rings can't both have a level:** pictures are opaque squares, so in Activity Arcs only the outer arc (battery) moves; a dot runs round the middle one with the seconds, the arc of the steps is full. Level pictures of a whole ring of
+  bars cost about 45 KB each (Day Spokes had 666 KB at first, now 251 KB).
+- Deep Blue: the left scale is the week, the right one the battery in %; the water line does not move.
+- `BUNDLE_VERSION` 23, 250 faces in the library on the phone. All eight pass `check_ui.py`. Not yet looked at on the watch.
+
+**25 Dec: six faces after the user's fifth set of photos (version 1.9.6).** `tools/face/designs15.py`: Next Minutes, Runner Dials, Teal Reactor, Slim Line, Violet Petals, Ring Sport.
+- **Live:** every number. Replaced, because the watch has no such value: the minute before and after by AM/PM and seconds (a field can only show its own value, and both of its digits share one set of pictures), weather by heart rate or kcal,
+  the assistant's sign by steps, brand names by kcal and battery, the "..." circles of Teal Reactor by battery and seconds, the number on its pointer by the minutes in the middle (the pointer is the minute hand).
+- **Not live:** the rings of steps and heart rate are drawn full; runner, stopwatch and walking figure are pictures. Battery rings and the line of Slim Line move in steps of 10 %.
+- `BUNDLE_VERSION` 22, 242 faces in the library on the phone. All six pass `check_ui.py`. Not yet looked at on the watch.
+
+**25 Dec: five neon yellow faces after the user's fourth set of photos (version 1.9.5).** `tools/face/designs14.py`: Volt Dial, Volt Run, Volt Trio, Volt Pill, Volt Tall, laid out again for 240 x 280 and compared side by side with the photos.
+- **Live:** every number. Replaced, because the watch has no such value: UV by weekday and day (the arc fills from Sunday to Saturday), compass and humidity by heart rate, rain by battery, music by steps, weather and the slogan by kcal. The logo is a plain stroke.
+- **Not live:** the arcs next to steps and heart rate are drawn full (no element for a level is known). Battery arcs move in steps of 10 %, the number next to them is exact.
+- Volt Dial: the photo shows no hands, so they are ours; the seconds are the orange mark on the ring. `volt_numerals.png` holds its numerals.
+- Volt Tall: 0 is always grey in the hour, so 09 looks like the photo, and 10 and 20 end in a grey 0. The weekday covers part of the first digit, as in the photo.
+- In Volt Pill the arc pictures reach under the digits, so they come first in the element list.
+- `BUNDLE_VERSION` 21, 236 faces in the library on the phone (they are copied when the Faces tab is opened). All five pass `check_ui.py`. Not yet looked at on the watch.
+
+**25 Dec: ten split faces (version 1.9.4).** Split Silver / Blue / Orange / Red / Green / Gold / Pink / Purple / Cyan / Sunset (`split_duo` in `tools/face/designs13.py`). One row is tall and changes colour at the line:
+the minutes in Silver, Orange, Green, Pink, Cyan, the hour in the others. The photo has a tall and a short digit in one row; that can't be done, because both digits of a field share one cell size and cells are opaque.
+`BUNDLE_VERSION` 20, 231 faces in the picker. Not yet looked at on the watch.
+
+**25 Dec: four faces with the date (version 1.9.3).** Block Day Mint / Cyan / Pink / Yellow (`block(col, True)` in `tools/face/designs12.py`): the Block faces with the weekday above the seconds and day/month below.
+`BUNDLE_VERSION` 19, 221 faces in the picker. Not yet looked at on the watch.
+
+**25 Dec: seven faces after the user's third set of photos (version 1.9.2).** `tools/face/designs13.py`: Tile Lime / Sage, Split Grey, Outline White / Pink, Lean Silver, Polar Map.
+- The photos' red dot blinks with the seconds: digits with dots as glyphs, a black patch hides the tens. Not tried on the watch yet.
+- Split Grey: fields can't overlap, so the hour ends above the minutes; it changes colour at the line. Lean Silver has a plain stroke instead of the maker's logo.
+- Polar Map: city ring and map are fixed art (`land110.json`, Natural Earth, public domain); the hands are added, the photo shows none.
+- `BUNDLE_VERSION` 18, 217 faces in the picker. Not yet looked at on the watch.
+
+**25 Dec: five faces on black (version 1.9.1).** Block Mint / Cyan / Orange / Pink / Yellow (`block` in `tools/face/designs12.py`): Hike Mint's numerals in one colour, no hiker, instead of him the seconds in digits with a dot running round them.
+`BUNDLE_VERSION` 17, 210 faces in the picker. Not yet looked at on the watch.
+
+**25 Dec: 18 faces after six photos of round and tall watches (version 1.9).** `tools/face/designs12.py`, compared side by side with the photos and laid out again for 240 x 280:
+Hike Mint, Stack Hands, One Hand Dial / Zoom, Carbon Sport, Mountain Lake, Ring Minutes Still / Turn, Red Ring, Red Planet, Swirl Blue, Simple Gold / Pink, Info Brick Grey / Violet / Orange, Dynamic Green / Blue.
+- **Live:** every number. What the photos show but the watch doesn't know is replaced: sleep and the play sign by seconds, active minutes by heart rate, sunset and weather by kcal, distance by steps, temperature by heart rate, months are numbers.
+  Red Ring: red is the battery, white what is used. Bars towards a goal (Info Brick) have no level, because no such element is known. The small arc round the heart on Swirl Blue is decoration.
+- **Untested trick:** One Hand Zoom and Ring Minutes Turn use pictures of up to 240 x 240 as a hand (longest hand seen before: 117 px). If the watch draws them wrong, delete these two; One Hand Dial and Ring Minutes Still are the same faces without it.
+- **New in the script:** live fields take the background found under them (`place`), so they also fit on a gradient from top to bottom; `misfit` checks boxes, screen edge, round corners and overlaps at the widest values.
+  `Roboto.ttf` is Android's own font (Apache licence).
+- `BUNDLE_VERSION` 16, 205 faces expected in the picker if none was deleted. All 18 pass `check_ui.py`. Not yet looked at on the watch.
+
 **25 Dec: the big health plan.** `docs/HEALTH_PLAN.md`: what the watch can tell when it is worn day and night, what Apple, Google, Oura, WHOOP, Garmin, Samsung and
 others do, what the research says, and what to build in which order (phases 0 to 6, with formulas, files and limits). The tests with made-up data behind it: `tools/research/`.
 
