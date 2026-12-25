@@ -1,6 +1,6 @@
-﻿"""Build UI_v2.1 watch faces for the XINJI-C1 / CORE C1 (Realtek IC 9) the way the market faces are built.
+"""Build UI_v2.1 watch faces for the XINJI-C1 / CORE C1 (Realtek IC 9) the way the market faces are built.
 
-Everything here copies what the 18 market faces do (see README, "Making new faces"):
+Everything here copies what the 18 market faces do (see TECHNICAL_NOTES.md, "Making new faces"):
   * [0:1536]   MP header + Realtek image header, taken from a real market face (template.bin) with only the
                lengths patched; the image hash at [884:916] is recomputed last (seal()).
   * [1536:2560] element table: 16 entries of 48 bytes from offset 12, what-it-shows / draw-mode at 780 + 2i,

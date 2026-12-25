@@ -3,7 +3,7 @@ python -X utf8 designs6.py <out dir>   (run from tools/face)
 
 Original designs in those styles, not copies. Live fields are only what this watch has. The sun arc, the coloured
 arcs, the compass marks and the two-colour ring are fixed art. Corner fields stay inside a 42-pixel corner radius,
-hands are stored as hour, minute, second, and the background is compressed (see README).
+hands are stored as hour, minute, second, and the background is compressed (see TECHNICAL_NOTES.md).
 """
 import math, os, sys
 from PIL import Image, ImageDraw

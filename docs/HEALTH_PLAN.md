@@ -1,6 +1,6 @@
 # Core Health: the big health plan
 
-Written 25 Dec 2026 for app version 1.5. **Built: phases 0 and 1 (version 1.6) walking and calories (version 1.7), and weight and body (version 1.8), all 25 Dec 2026.** The rest is a plan. When a part is built, mark it here and update `README.md`.
+Written 25 Dec 2026 for app version 1.5. **Built: phases 0 and 1 (version 1.6) walking and calories (version 1.7), and weight and body (version 1.8), all 25 Dec 2026.** The rest is a plan. When a part is built, mark it here and update `TECHNICAL_NOTES.md`.
 
 **The idea in one line:** the app already shows many numbers. The next step is to say what changed, how sure it is, and what to do about it.
 
@@ -91,8 +91,8 @@ Size: **S** = one calculation or page, **M** = a calculation, a page and a setti
 
 ### Phase 0. A firm base (built, version 1.6)
 
-**0.1 Find out how often blood oxygen and pressure are measured.** Neither README nor code says it. The interval is in bytes [8:10] of each 0x0182 and 0x0183 block.
-Log it in `FissionProtocol`, connect the phone, read the log, write the answer in `README.md`. Everything about nights with low oxygen waits for this.
+**0.1 Find out how often blood oxygen and pressure are measured.** Neither TECHNICAL_NOTES.md nor code says it. The interval is in bytes [8:10] of each 0x0182 and 0x0183 block.
+Log it in `FissionProtocol`, connect the phone, read the log, write the answer in `TECHNICAL_NOTES.md`. Everything about nights with low oxygen waits for this.
 **Answer (25 Dec 2026): every 10 minutes for both.** So a usual level of oxygen for each night is possible. The app also shows the pace on the Vitals page.
 
 **0.2 Worn time.** New `insights/Wear.kt`: share of the day with a heart rate, from gaps longer than 15 minutes between samples. Stored per day. All scores of a day or night with less than
@@ -114,8 +114,8 @@ three-month one for over 80 % of people ([Alavi 2022](https://doi.org/10.1038/s4
 | Blood pressure in `habits` and `vitals` | Counts like the other values | Take it out of `habits`. Leave it in `vitals` with "not calibrated" until a cuff was used (5.2) |
 | `WorkoutDetail.recovery` | Looks for a sample 1 to 3 min after the end | Outside a workout there is one sample in 10 minutes, so it is mostly empty. Replace with the test in 3.3 |
 
-*Done when:* all present tests pass with the new "usual", the texts are changed, 0.1 is answered in the README. **Done.**
-Also corrected: low values within a few minutes in a workout counted as the resting heart rate. Three samples now have to span at least 15 minutes. (Those values were steps a minute, stored as heart rate by mistake. Corrected in 1.7, see README.)
+*Done when:* all present tests pass with the new "usual", the texts are changed, 0.1 is answered in the TECHNICAL_NOTES.md. **Done.**
+Also corrected: low values within a few minutes in a workout counted as the resting heart rate. Three samples now have to span at least 15 minutes. (Those values were steps a minute, stored as heart rate by mistake. Corrected in 1.7, see TECHNICAL_NOTES.md.)
 
 ### Phase 1. A useful morning (built, version 1.6)
 
@@ -185,7 +185,7 @@ The rest of the day is expected to be like the last two weeks. **Limits:** no hi
 
 ### Weight and body (built, version 1.8)
 
-Not in the first plan either: Bluetooth scales, and the features of their app. Protocol and files: `README.md`.
+Not in the first plan either: Bluetooth scales, and the features of their app. Protocol and files: `TECHNICAL_NOTES.md`.
 
 **Body fat, best source first.** Typed in; from resistance: fat-free kg = -10.68 + 0.65·cm²/ohm + 0.26·kg + 0.02·ohm (men), -9.53 + 0.69·cm²/ohm + 0.17·kg + 0.02·ohm (women), [Sun 2003](https://doi.org/10.1093/ajcn/77.2.331); from a tape around neck and belly (US Navy, Hodgdon and Beckett 1984);
 from size: 1.20·BMI + 0.23·age - 10.8 for men - 5.4, ± 4 points, [Deurenberg 1991](https://doi.org/10.1079/bjn19910073). No equation was ever made for scales that measure from foot to foot ([review 2024](https://doi.org/10.1186/s12967-024-05272-x)), so even a real resistance gives a rough value.
@@ -290,7 +290,7 @@ Works without 2.4 too, with the simpler rule from `stressSeries`.
 jumps by more than 8 (the limits used for testing cuffs), its numbers are greyed out. Morning and evening for 7 days gives a page for the doctor. Watches without a cuff are not advised for medical decisions
 ([2026 review](https://doi.org/10.1093/eurjpc/zwag058)) and get worse the further they are from the calibration point ([2026](https://doi.org/10.1177/20552076261415923)).
 
-**5.3 Health Connect in both directions.** Write water, food and cuff readings (weight and body fat: built in 1.8) (still open in the README). Read, only if the user allows it: weight from a scale, blood pressure from a cuff, HRV, workouts with GPS from other apps.
+**5.3 Health Connect in both directions.** Write water, food and cuff readings (weight and body fat: built in 1.8) (still open in the TECHNICAL_NOTES.md). Read, only if the user allows it: weight from a scale, blood pressure from a cuff, HRV, workouts with GPS from other apps.
 The source stands next to every value, own records are never read back, one source per kind.
 
 **5.4 Report for the doctor.** Two pages PDF: usual values with ranges, 30-day charts of resting heart rate, sleep and cuff pressure, medicines, episodes with body signs. Extends `report/Report.kt`.
