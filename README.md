@@ -13,7 +13,7 @@ new chat. Start a new chat with: *"Read README.md and continue"*.
 - The maker's app: OnWear Pro (`com.linwear.top`) 1.5.1.35. Its protocol was decoded from its own
   code, pulled from the user's phone (see "Reverse-engineering material").
 - Package: `com.corewatch.companion`
-- GitHub (public): https://github.com/monourhosan/CoreWatch, branch `main`. Build output, APKs and
+- GitHub (public): https://github.com/monourhosan/healthcare-, branch `main`. Build output, APKs and
   `local.properties` are left out by `.gitignore`. **Because it is public:** no addresses, serial numbers, pairing keys, real readings, habits, names or personal folders in code, tests, texts or commit messages.
 
 ---
