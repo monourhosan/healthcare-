@@ -57,6 +57,14 @@ enum class LogKind {
     MEASURE,
     /** A fast that is over. time = its start, value = minutes, value2 = planned hours */
     FAST,
+    /** The morning check with the phone on the chest. value = variability (RMSSD) in ms, value2 = pulse, extra = "breaths a minute;unclear beats in %" (see insights.Checks) */
+    HRV,
+    /** Blood pressure from a cuff. value = upper, value2 = lower, extra = pulse */
+    CUFF,
+    /** A fitness test. text = "mile", value = VO₂max, value2 = minutes, extra = pulse at the end */
+    TEST,
+    /** A blood test. text = the test's id (see insights.Labs), value in the first unit of that test, extra = "unit;from;to" */
+    LAB,
 }
 
 data class LogEntry(

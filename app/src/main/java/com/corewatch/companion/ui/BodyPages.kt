@@ -101,7 +101,8 @@ internal fun ReadinessPage(x: Insights, open: (String) -> Unit) {
     }
     WeekBars(x, "Readiness by day", EnergyBlue, format = { "%.0f".format(it) }) { it.readiness?.toDouble() }
     OutlinedButton(onClick = { open("plan") }) { Text("Plan tonight's sleep") }
-    Dim("Google and Garmin call this readiness, WHOOP recovery and Samsung energy score. They also use heart-rate variability, which this watch can't measure, so the numbers can differ.")
+    Dim("Google and Garmin call this readiness, WHOOP recovery and Samsung energy score. They also use heart-rate variability. This watch can't measure it, but the morning check with your phone can: after ${Baseline.MIN} mornings it counts here too.")
+    if (r == null || r.parts.none { it.name == "Heart-rate variability" }) TextButton(onClick = { open("check") }) { Text("Morning check") }
     NotMedical()
 }
 
@@ -282,7 +283,7 @@ internal fun VitalsPage(vm: AppViewModel, x: Insights) {
         Title("How often the watch measures")
         pace.forEach { (n, min) -> SummaryRow(n, if (min < 60) "every $min min" else "every ${Scores.hm(min)}") }
     }
-    Dim("The app needs ${Baseline.MIN} earlier days before it knows your usual range. Days with the watch mostly off, and days in rest mode, are left out. Without a cuff to compare with, blood pressure from a wrist can be far off, so it never counts here. Skin temperature and breathing rate are missing, because the watch has no sensor for them.")
+    Dim("The app needs ${Baseline.MIN} earlier days before it knows your usual range. Days with the watch mostly off, and days in rest mode, are left out. Without a cuff to compare with, blood pressure from a wrist can be far off, so it never counts here. The breathing rate comes from the morning check with your phone. Skin temperature is missing, because neither the watch nor the phone has a sensor for it.")
     NotMedical()
 }
 
@@ -294,9 +295,10 @@ internal fun FitnessPage(x: Insights, open: (String) -> Unit) {
         if (f != null) {
             Text("Fitness age", color = MaterialTheme.colorScheme.onSurfaceVariant)
             BigValue("${f.fitnessAge}", if (b.age > 0) "you are ${b.age}" else "", MaterialTheme.colorScheme.onSurface)
-            SummaryRow("VO₂max, estimated", "${f.vo2max.roundToInt()} ml/kg/min")
-            SummaryRow("Resting heart rate", "${f.rest} bpm")
-            Dim("The age at which your VO₂max is typical for ${if (b.sex == Sex.FEMALE) "women" else "men"}. Estimated without an exercise test from age, BMI, resting heart rate and activity, so it can be off by 10 to 15%.")
+            SummaryRow(if (f.measured != null) "VO₂max, from your walk test" else "VO₂max, estimated", "${f.vo2max.roundToInt()} ml/kg/min")
+            f.rest?.let { SummaryRow("Resting heart rate", "$it bpm") }
+            Dim("The age at which your VO₂max is typical for ${if (b.sex == Sex.FEMALE) "women" else "men"}. " + if (f.measured != null) "Measured on ${f.measured.format(shortDay)}. The test counts for three months." else "Estimated without an exercise test from age, BMI, resting heart rate and activity, so it can be off by 10 to 15%.")
+            TextButton(onClick = { open("walktest") }) { Text(if (f.measured != null) "Your walk tests" else "Measure it with a walk test") }
         } else if (b.age == 0 || b.sex == Sex.UNSET || b.bmi == null) {
             Title("Your details are missing")
             Text("Fitness age and VO₂max need your age, sex, height and weight. The app doesn't send them anywhere.")

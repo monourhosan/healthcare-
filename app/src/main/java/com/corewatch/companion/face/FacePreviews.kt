@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,10 +32,13 @@ object FacePreviews {
     suspend fun load(face: MarketFaces.Face): ImageBitmap? = cached(face) ?: withContext(decoder) {
         cached(face) ?: runCatching { MarketFaces.preview(face.file).asImageBitmap() }.getOrNull()?.also { cache.put(face, it) }
     }
-}
 
-/** Decodes the pictures of [faces] one by one ahead of time, so the gallery scrolls without empty frames. */
-suspend fun FacePreviews.warm(faces: List<MarketFaces.Face>) = faces.forEach { load(it) }
+    /** The main colours of [face], or none if its picture can't be read. */
+    suspend fun colours(face: MarketFaces.Face): Set<FaceColour> {
+        val b = load(face)?.asAndroidBitmap() ?: return emptySet()
+        return FaceColour.of(IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
+    }
+}
 
 /** The picture of [face], or null while it is still being decoded. */
 @Composable

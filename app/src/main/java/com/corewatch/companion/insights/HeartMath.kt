@@ -130,7 +130,7 @@ object HeartMath {
 
     /**
      * 0 … 3, from how far the heart rate is above rest while the body is still. The big apps also use heart-rate
-     * variability, which this watch can't measure.
+     * variability. The watch can't measure that; the morning check does, but only once a day.
      */
     fun stress(bpm: Double, rest: Int, max: Int): Double = interp(reserve(bpm, rest, max), 0.05 to 0.0, 0.20 to 1.5, 0.35 to 3.0)
 
@@ -153,6 +153,12 @@ object HeartMath {
     /** Middle values by age (treadmill tests, FRIEND registry), at the middle of each decade. */
     private val MEN = listOf(25 to 48.0, 35 to 42.4, 45 to 37.8, 55 to 32.6, 65 to 28.2, 75 to 24.4)
     private val WOMEN = listOf(25 to 37.6, 35 to 30.2, 45 to 26.7, 55 to 23.4, 65 to 20.0, 75 to 18.3)
+
+    /** The middle value at this age. Without the sex the middle between both. */
+    fun typicalVo2(age: Int, sex: Sex): Double {
+        fun of(t: List<Pair<Int, Double>>) = interp(age.toDouble(), *t.map { it.first.toDouble() to it.second }.toTypedArray())
+        return when (sex) { Sex.MALE -> of(MEN); Sex.FEMALE -> of(WOMEN); Sex.UNSET -> (of(MEN) + of(WOMEN)) / 2 }
+    }
 
     /** The age at which [vo2] is the middle value for this sex, between 20 and 80. */
     fun fitnessAge(vo2: Double, sex: Sex): Int {

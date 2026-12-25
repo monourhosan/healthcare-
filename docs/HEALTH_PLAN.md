@@ -1,10 +1,10 @@
 # Core Health: the big health plan
 
-Written 25 Dec 2026 for app version 1.5. **Built: phases 0 and 1 (version 1.6) walking and calories (version 1.7), and weight and body (version 1.8), all 25 Dec 2026.** The rest is a plan. When a part is built, mark it here and update `TECHNICAL_NOTES.md`.
+Written 25 Dec 2026 for app version 1.5. **Built: phases 0 and 1 (version 1.6) walking and calories (version 1.7), weight and body (version 1.8), and biomarkers (version 2.0: 3.2, 3.4, 5.1, 5.2 and the automatic form of 3.3), all 25 Dec 2026.** The rest is a plan. When a part is built, mark it here and update `TECHNICAL_NOTES.md`.
 
 **The idea in one line:** the app already shows many numbers. The next step is to say what changed, how sure it is, and what to do about it.
 
-**What was built first:** phase 0 and phase 1. They needed no new permission, work with data that is already on the phone, and give something new every morning. Then **outdoor walking** was put first, with the calories burned through the day. **Next:** phase 2, and from phase 3 what serves walking: 3.4, 3.3, 3.1.
+**What was built first:** phase 0 and phase 1. They needed no new permission, work with data that is already on the phone, and give something new every morning. Then **outdoor walking** was put first, with the calories burned through the day. Then the **biomarkers**. **Next:** phase 2, and 3.1.
 
 Contents: [1 What the watch can tell](#1-what-this-watch-can-tell-worn-day-and-night) · [2 What other apps do](#2-what-the-best-apps-do-and-what-to-take) ·
 [3 The new look](#3-how-it-should-look) · [4 The phases](#4-the-phases) · [5 Data and code](#5-data-storage-and-code) · [6 What was tested](#6-what-was-tested-for-this-plan) ·
@@ -25,7 +25,7 @@ Contents: [1 What the watch can tell](#1-what-this-watch-can-tell-worn-day-and-n
 | "No pulse found" | every 10 min | When the watch was not worn, so how far a result can be trusted |
 
 **Not possible with this watch:** ECG, irregular heartbeat, HRV, skin temperature, breathing rate, body composition, GPS, a live heart rate, or starting a
-measurement from the phone. HRV, GPS and a camera or microphone can come from the **phone** (phase 5).
+measurement from the phone. HRV and breathing rate come from the **phone's motion sensor** (5.1, built), GPS and a microphone could too (phase 5).
 
 ---
 
@@ -86,7 +86,7 @@ Size: **S** = one calculation or page, **M** = a calculation, a page and a setti
 | 2 | Your day: body clock, coffee and light times, energy forecast | L | 3 nights (dial), 14 to 28 days (heart rhythm) |
 | 3 | A fitter heart: weekly target, tests, long view | L | 14 days |
 | 4 | What works for me: experiments, unexplained moments | M | 4 weeks each |
-| 5 | The phone's sensors and other devices: HRV by camera, cuff, Health Connect | L | 7 mornings |
+| 5 | The phone's sensors and other devices: HRV on the chest (**built**), cuff (**built**), Health Connect | L | 7 mornings |
 | 6 | Lab: things that may not work | open | open |
 
 ### Phase 0. A firm base (built, version 1.6)
@@ -238,15 +238,16 @@ a  usual level      b  size of the daily swing (1 to 6 beats)      c  time of th
 **3.1 Weekly heart target.** Active minutes for the week (vigorous counts double, as now), Monday to Sunday or the last 7 days. Starts at the user's own median of 4 weeks plus 5 to 10 %, until 150 is reached; then keeps 150 to 300.
 Lower in rest mode and after low readiness. Replaces the daily pressure. A personal weekly score of this kind went with 17 % (men) and 23 % (women) lower risk of death from heart disease ([PAI, 2017](https://doi.org/10.1016/j.amjmed.2016.09.031)).
 
-**3.2 Heart rate per step.** Average heart rate of the day ÷ steps, as a 30-day line and a yearly one. It goes with heart disease and fitness more closely than steps or heart rate alone
+**3.2 Heart rate per step. Built (2.0),** as `DayFacts.perStep`, a trend and a line on the Biomarkers page: 30 days against the 30 before. The yearly line and the walking cost of 2.4 are still open.
+Average heart rate of the day ÷ steps, as a 30-day line and a yearly one. It goes with heart disease and fitness more closely than steps or heart rate alone
 ([2025, JAHA](https://doi.org/10.1161/JAHA.124.036801)), and long windows are steadier ([11 million days of data](https://doi.org/10.1038/s41467-026-78529-2)). With 2.4 also "walking cost": extra beats at 100 steps a minute. (Heart rate at the usual walking pace is built, see above.)
 New `Metric` entries, so trends, report and calendar get them without extra work.
 
-**3.3 Heart-rate recovery test.** Guided: walk or run briskly for 3 minutes, then stand still for 3. The app keeps the workout running so that the watch goes on measuring every minute, then ends it with `AT+ESS`.
+**3.3 Heart-rate recovery test. Built in another form (2.0):** the drop is found in every recorded walk by itself, when 3 brisk minutes are followed by 2 of standing still (`Walks.drop`). A guided test isn't built. The plan was: Guided: walk or run briskly for 3 minutes, then stand still for 3. The app keeps the workout running so that the watch goes on measuring every minute, then ends it with `AT+ESS`.
 Shows the drop after 1 and 2 minutes and the trend. A faster drop is better; in clinics 12 beats or less in the first minute counts as low ([Cole 1999](https://doi.org/10.1056/NEJM199910283411804)), but that was a treadmill
 test to the limit, so the app shows only the user's own trend. Same place, same pace, once a week.
 
-**3.4 One-mile walk test.** Walk 1.609 km as fast as you can on a measured path (four laps of a 400 m track plus 9 m), tap at the end. The time, the heart rate of the last quarter, age, sex and weight give VO₂max:
+**3.4 One-mile walk test. Built (2.0),** `insights/Biomarkers.kt` (`WalkTest`) and `WalkTestPage`. Not yet done for real. Walk 1.609 km as fast as you can on a measured path (four laps of a 400 m track plus 9 m), tap at the end. The time, the heart rate of the last quarter, age, sex and weight give VO₂max:
 
 ```
 litres per minute = 6.9652 + 0.0091·pounds − 0.0257·age + 0.5955·(1 if male) − 0.2240·minutes − 0.0115·heart rate        then ×1000 ÷ kg
@@ -278,7 +279,8 @@ Works without 2.4 too, with the simpler rule from `stressSeries`.
 
 ### Phase 5. The phone's sensors and other devices
 
-**5.1 Morning check with the camera: real HRV.** The watch can't measure HRV, the phone can. Finger on camera and flash, sitting still for 60 to 120 seconds, straight after waking.
+**5.1 Morning check: real HRV. Built (2.0), with the motion sensor instead of the camera.** On the test phone Android reports only a front camera and no flash, so a finger on the camera can't work there. The phone lies on the breastbone for a minute instead;
+every heartbeat shakes the chest (seismocardiography). It needs no permission and gives the breathing rate too. Method and test against ECG: TECHNICAL_NOTES.md, version 2.0. The idea with the camera, in case another phone needs it:
 
 - The brightness of the picture gives the time of each beat; RMSSD comes from the distances between them. Camera2, 30 or 60 pictures a second, beat times refined between pictures, bad beats thrown out; more than 10 % bad means "Try again".
 - Against an ECG at rest a phone app was nearly perfect (error 6 %, 29 people; [Plews 2017](https://doi.org/10.1123/ijspp.2016-0668)). It fails with movement. Our own code must first prove itself: two measurements in a row on 10 mornings, and the pulse
@@ -286,7 +288,7 @@ Works without 2.4 too, with the simpler rule from `stressSeries`.
 - Shown as a 7-day average against the usual range, never as a single good or bad value. Joins readiness as an extra part when there are 7 mornings.
 - Needs the camera permission, asked on this page only. No picture is stored.
 
-**5.2 Blood pressure with a cuff.** Enter readings from an upper-arm cuff; when the watch has one within 30 minutes, the app shows the difference and how much it varies. If the watch is off by more than 5 on average or
+**5.2 Blood pressure with a cuff. Built (2.0).** Limits from the European guideline of 2024; the watch's pressure counts among the vitals only when at least 8 pairs show that it fits. Enter readings from an upper-arm cuff; when the watch has one within 30 minutes, the app shows the difference and how much it varies. If the watch is off by more than 5 on average or
 jumps by more than 8 (the limits used for testing cuffs), its numbers are greyed out. Morning and evening for 7 days gives a page for the doctor. Watches without a cuff are not advised for medical decisions
 ([2026 review](https://doi.org/10.1093/eurjpc/zwag058)) and get worse the further they are from the calibration point ([2026](https://doi.org/10.1177/20552076261415923)).
 
@@ -315,9 +317,9 @@ Each starts with a short trial and ends there if it fails.
 **New fields in `DayFacts`**, all with a default, so old stored days still load (`ignoreUnknownKeys`): `night: Double?` (unrounded; `nightHr` is a whole number and too coarse for a limit of 4), `nightFirst3h`, `nightLowPart`, `awakeMin`, `worn`, `sri`, `signs` (0 to 2), also `bedMin` and `wakeMin` (minutes after 18:00 of the evening before), `nightWorn` and `ill`, `burn`, `walkMin`, `briskMin`, `walkHr`,
 and later `stillMax`, `walkCost`. The last 120 days are filled in from the readings the first time.
 
-**New `LogKind`s:** `REST`, `EXPERIMENT`, `CUFF`, `HRV`, `FEELING`, `TEST` (walk and recovery test), `MOMENT`. Names are stored in the database: never rename.
+**New `LogKind`s:** built: `REST`, `CUFF`, `HRV`, `TEST` (walk test, text "mile"), `LAB`. To come: `EXPERIMENT`, `FEELING`, `MOMENT`. Names are stored in the database: never rename.
 
-**New files:** built: `insights/` `Baseline`, `Wear`, `Stats`, `BodySigns`, `Headlines`, `Walks`, `Burn`; `ble/ExerciseDetail`; `sleep/` `SleepRegularity`, `NightShape`; `ui/` `SignsPages`, `WalkPages`. To come: `insights/` `DayWindows`, `HeartClock`, `Experiment`; `ui/` `DayDialPage`, `ExperimentPage`, `LongViewPage`; later `phone/CameraPulse`.
+**New files:** built: `insights/` `Baseline`, `Wear`, `Stats`, `BodySigns`, `Headlines`, `Walks`, `Burn`, `ChestPulse`, `Biomarkers`; `phone/ChestSensor`; `ble/ExerciseDetail`; `sleep/` `SleepRegularity`, `NightShape`; `ui/` `SignsPages`, `WalkPages`, `MarkerPages`. To come: `insights/` `DayWindows`, `HeartClock`, `Experiment`; `ui/` `DayDialPage`, `ExperimentPage`, `LongViewPage`.
 All calculations are plain Kotlin without Android, tested on the PC like the rest of `insights/`.
 
 **Where it plugs in:** `InsightsBuilder.build` (new results), `Tool` and `when (page)` in `TodayScreen.kt` (new pages), `Front` (new order), `Metric` (new trends), `ReminderRules.nightToShow` and `NudgeRules` (notices), `Kit.kt` (`DayDial`, `NightsPicture`, `Learning`).
@@ -400,8 +402,13 @@ Papers were found and read through PubMed; most as abstracts, Bowman 2021, Phill
   [brisk pace](https://doi.org/10.1016/j.pcad.2023.09.003) · [longer walks 2025](https://doi.org/10.7326/ANNALS-25-01547) · [FAO/WHO/UNU 2004, chapter 5](https://www.fao.org/4/y5686e/y5686e07.htm)
 - **Phone and cuff:** [Plews 2017](https://doi.org/10.1123/ijspp.2016-0668) · [camera pulse 2026](https://doi.org/10.1088/2057-1976/aed230) · [cuffless review 2026](https://doi.org/10.1093/eurjpc/zwag058) ·
   [calibration 2026](https://doi.org/10.1177/20552076261415923) · [breathing sounds 2025](https://doi.org/10.1016/j.chest.2025.04.006)
+- **Biomarkers (2.0):** HRV with a phone on the chest: [Landreani 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6749599), [Sensors 2025](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC11859794/) · recordings with ECG: [CEBS](https://doi.org/10.13026/C2KW23) ·
+  [7-day averages of HRV](https://www.ais.gov.au/__data/assets/pdf_file/0013/1130260/HRV-BPG_FINAL.pdf) · blood pressure at home: [ESC 2024](https://www.escardio.org/Guidelines/Clinical-Practice-Guidelines/Arterial-hypertension), [schedule, ESH 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC9904446) ·
+  [limits for cuffs, ISO 81060-2](https://pmc.ncbi.nlm.nih.gov/articles/PMC7154042/table/T0002) · [heart-rate drop at night](https://pubmed.ncbi.nlm.nih.gov/17954807/) · [sleep, 7 hours or more](https://pmc.ncbi.nlm.nih.gov/articles/PMC4434546/) ·
+  [vital signs](https://my.clevelandclinic.org/health/articles/10881-vital-signs) · blood tests: [HbA1c](https://pmc.ncbi.nlm.nih.gov/articles/PMC10725812/table/T2.2), [fats](https://medlineplus.gov/lab-tests/cholesterol-levels), [NBME](https://nbme.org/sites/default/files/2024-12/Laboratory_Reference_Values.pdf) ·
+  apps: [WHOOP Advanced Labs](https://www.whoop.com/thelocker/whoop-advanced-labs), [Oura Health Panels](https://ouraring.com/blog/health-panels-list-of-biomarkers/), [HRV4Training](https://hrv4training.com/faq.html)
 - **Cycle:** [2024](https://doi.org/10.1038/s41746-024-01394-0) · [size of the change](https://doi.org/10.1177/17455057261503611)
 - **Apps:** links in section 2, also [Oura's new features](https://www.healthcaredive.com/news/Oura-launches-new-health-features-with-new-ring-release/885869/) and [Google Health's change from Fitbit](https://www.androidauthority.com/google-health-app-coach-rebrand-3664205/).
   The WHOOP page could not be opened; what is said about it comes from search results.
 
-**To check while building:** the time constants of the two-process model (2.3) are not in this file, take them from the paper; the accuracy limits for cuffs (5.2) are from memory, not looked up.
+**To check while building:** the time constants of the two-process model (2.3) are not in this file, take them from the paper.

@@ -73,6 +73,10 @@ class Insights(
     /** How fast the body burns calories today. Null until age, sex, height and weight are known. */
     val burn: Burn?,
     val walking: Walking,
+    /** Heart-rate variability from the morning checks, the cuff, and everything together. */
+    val hrv: HrvState,
+    val cuff: CuffState,
+    val markers: Markers,
 ) {
     val regular: Regularity? get() = regularity.takeIf { it.days >= SleepRegularity.MIN_DAYS }
     val today: DayFacts get() = days.last()
@@ -98,7 +102,13 @@ class InsightsBuilder {
         ) else t
 
         val ill = RestMode.days(logs, today, zone)
-        val plain = byDay.values.filter { it.day <= today.toString() }.map { d -> (d.date in ill).let { if (it == d.ill) d else d.copy(ill = it) } }
+        // Straight from the log every time, so a check that was deleted is gone here too.
+        val checks = Checks.mornings(logs, zone)
+        val plain = byDay.values.filter { it.day <= today.toString() }.map { d ->
+            val i = d.date in ill
+            val c = checks[d.date]
+            if (i == d.ill && c?.hrv == d.hrv && c?.breaths == d.breaths) d else d.copy(ill = i, hrv = c?.hrv, breaths = c?.breaths)
+        }
         val days = plain.mapIndexed { i, d ->
             val signs = if (d.day < complete && d.signs != null) d.signs else Signs.of(plain, i).level?.ordinal
             d.copy(signs = signs, readiness = if (d.sleepScore == null) d.readiness else Scores.readiness(plain, i, goals.sleepMin)?.score)
@@ -127,7 +137,8 @@ class InsightsBuilder {
             signs.level == SignLevel.MINOR || training.status == Scores.TOO_MUCH -> ready?.atMost(DayWord.EASY)
             else -> ready
         }
-        val vitals = Scores.vitals(days, today)
+        val cuff = CuffState.of(logs, data.of(ReadingType.BLOOD_PRESSURE), zone)
+        val vitals = Scores.vitals(days, today, cuff.fits == true)
         val plan = Scores.sleepPlan(days, today, goals.sleepMin, goals.wakeMinute)
         val effects = Journal.effects(logs, days, zone)
         val streaks = listOf(
@@ -143,19 +154,22 @@ class InsightsBuilder {
         val walking = Walking.of(walks, cadence, today, zone, now, restMode.on, readiness?.day)
         val worn = days.filter { (it.worn ?: 0) >= Wear.ENOUGH }.map { it.date }.toSet()
         val burn = Burn.of(dayBuilder.burns[today], dayBuilder.burns.filterKeys { it < today && it in worn }.values.toList(), goals.body, cadence ?: 105, Walks.stepMeters(data, goals.body))
+        val fitness = Scores.fitness(days, goals.body, WalkTest.latest(logs, today, zone))
+        val hrv = HrvState.of(days)
+        val markers = Markers.of(days, logs, goals.body, fitness, walking, regular.takeIf { it.days >= SleepRegularity.MIN_DAYS }?.index, hrv, cuff, today, zone)
         val causes = if ((signs.level ?: SignLevel.NONE) == SignLevel.NONE) emptyList() else Signs.causes(days, days.lastIndex, logs, zone, logs.of(LogKind.PERIOD).map { it.time.toDay(zone) })
         return Insights(
             now, zone, goals, days, readiness, todays,
             steps.filter { it > 0 }.sum().roundToInt(), (-steps.filter { it < 0 }.sum()).roundToInt(),
             DayFactsBuilder.stressSeries(hrToday, stepsToday, workouts, sleep, rest, goals.body.maxHr),
             DayFactsBuilder.hourly(stepsToday, zone), training, vitals, plan,
-            Scores.fitness(days, goals.body), Scores.habits(days, goals.body),
+            fitness, Scores.habits(days, goals.body),
             Progress.records(days, data, zone),
             streaks,
             Progress.badges(days, logs, goals.steps, goals.sleepMin, goals.waterMl, today, zone),
             Progress.challenges(days, logs, goals.steps, goals.sleepMin, goals.waterMl, today, zone),
             effects, Coach.focus(readiness, signs, restMode, training, days, plan, logs, goals, now, zone), rest,
-            signs, causes, restMode, regular, shift, Headlines.of(days, vitals, effects, streaks, shift, walking), burn, walking,
+            signs, causes, restMode, regular, shift, Headlines.of(days, vitals, effects, streaks, shift, walking), burn, walking, hrv, cuff, markers,
         )
     }
 }
@@ -197,6 +211,8 @@ object Coach {
         }
         val range = if (rest.on) DayWord.REST.effort else readiness?.day?.effort ?: 6.0..10.0
         val tips = mutableListOf<Tip>()
+        // Only for those who do it anyway: a habit is easy to forget on one morning.
+        if (clock.hour in 4..11 && today.hrv == null && (logs.latest(LogKind.HRV)?.time ?: 0L) > now - 14 * DayFactsBuilder.DAY_MS) tips += Tip("Your morning check: one minute with the phone on your chest.", "check")
         val left = goals.steps - today.steps
         if (left > 0 && clock.hour in 9..21 && !rest.on) tips += Tip("%,d steps to your goal: a walk of about %d minutes.".format(left, (left / 100.0).roundToInt().coerceAtLeast(1)), "move")
         val missing = 150 - training.activeMinWeek
@@ -279,7 +295,11 @@ object Coach {
             6 -> x.today.stress?.let { s ->
                 "Your heart rate while sitting still says ${HeartMath.stressWord(s).lowercase()} today (%.1f of 3). ".format(s) +
                     (if (s >= 1.5) "Try two minutes of slow breathing, and see whether coffee, a heavy meal or little sleep explains it." else "Nothing unusual.") +
-                    " The watch can't measure heart-rate variability, so take this as a hint."
+                    when (x.hrv.state) {
+                        MarkState.LEARNING -> " The watch can't measure heart-rate variability, so take this as a hint. The morning check with your phone can."
+                        MarkState.LOW -> " Your heart-rate variability of the last 7 days is lower than usual too, which fits with stress or too little rest."
+                        else -> " Your heart-rate variability of the last 7 days is ${if (x.hrv.state == MarkState.HIGH) "higher than usual" else "normal for you"}, so your body copes well."
+                    }
             } ?: "There are not enough heart-rate samples at rest today."
             8 -> x.signs.let { s ->
                 if (s.level == null) "${s.why} (${s.nights} of ${Baseline.MIN} nights so far.)" else buildString {
@@ -314,7 +334,7 @@ object Coach {
                         append(if (d <= -2) "Yes, it looks like it: your resting heart rate is ${-d} bpm lower than in the weeks before. " else if (d >= 2) "Your resting heart rate is $d bpm higher than in the weeks before, so not at the moment. " else "Your resting heart rate is the same as in the weeks before. ")
                     } else append("That takes about three weeks of wearing the watch to tell. ")
                     x.walking.trend?.let { d -> append(if (abs(d) < 4) "At your usual walking pace it beats as fast as one to three months ago. " else "At your usual walking pace it beats ${abs(d)} times a minute ${if (d < 0) "less" else "more"} than one to three months ago. ") }
-                    x.fitness?.let { append("Your VO₂max is estimated at ${it.vo2max.roundToInt()}, which is typical for the age of ${it.fitnessAge}.") }
+                    x.fitness?.let { append("Your VO₂max is ${if (it.measured != null) "" else "estimated at "}${it.vo2max.roundToInt()}${if (it.measured != null) " from your walk test" else ""}, which is typical for the age of ${it.fitnessAge}.") }
                 }
             }
         }
@@ -327,6 +347,8 @@ enum class Metric(val label: String, val unit: String, /** 1 more is better, -1 
     DISTANCE("Distance", "km", 1, { it.meters.takeIf { v -> v > 0 }?.div(1000.0) }),
     WALKING("Walking", "min", 1, { it.walkMin.takeIf { _ -> it.burn != null || it.walkMin > 0 } }),
     WALK_HR("Heart rate at walking pace", "bpm", -1, { it.walkHr }),
+    WALK_DROP("Heart rate drop after a walk", "bpm", 1, { it.walkDrop }),
+    PER_STEP("Heart rate per 1,000 steps", "bpm", -1, { it.perStep }),
     BURN("Calories burned", "kcal", 0, { it.burn?.takeIf { _ -> (it.worn ?: 100) >= Wear.ENOUGH } }),
     CALORIES("Active calories, from the watch", "kcal", 1, { it.kcal.takeIf { v -> v > 0 } }),
     ACTIVE("Active minutes", "min", 1, { it.activeMin.takeIf { _ -> it.hrAvg != null } }),
@@ -337,10 +359,14 @@ enum class Metric(val label: String, val unit: String, /** 1 more is better, -1 
     REGULAR("Regular sleep", "of 100", 1, { it.sri }),
     RESTING("Resting heart rate", "bpm", -1, { it.restingHr }),
     NIGHT("Heart rate at night", "bpm", -1, { it.night ?: it.nightHr }),
+    HRV("Heart-rate variability", "ms", 1, { it.hrv }),
+    DIP("Heart rate drop at night", "%", 1, { it.dip }),
     HEART("Average heart rate", "bpm", 0, { it.hrAvg }),
     STRESS("Stress", "", -1, { it.stress }),
     OXYGEN("Blood oxygen", "%", 1, { it.spo2 }),
-    PRESSURE("Blood pressure (upper)", "mmHg", -1, { it.sys }),
+    BREATHS("Breathing rate", "a minute", 0, { it.breaths }),
+    CUFF("Blood pressure, cuff (upper)", "mmHg", -1, { null }),
+    PRESSURE("Blood pressure, watch (upper)", "mmHg", -1, { it.sys }),
     WORN("Watch worn", "h", 0, { it.worn?.times(0.24) }),
     WEIGHT("Weight", "kg", 0, { null }),
     WATER("Water", "l", 1, { null }),
@@ -355,8 +381,9 @@ enum class Metric(val label: String, val unit: String, /** 1 more is better, -1 
             WATER -> daily(LogKind.WATER) { l -> l.sumOf { it.value } / 1000 }
             EATEN -> daily(LogKind.FOOD) { l -> l.sumOf { it.value } }
             MOOD -> daily(LogKind.MOOD) { it.last().value }
+            CUFF -> daily(LogKind.CUFF) { l -> l.map { it.value }.average() }
             // Today isn't over, so its value says nothing about the whole day.
-            WORN, BURN -> x.days.filter { it.date < x.date }.mapNotNull { d -> pick(d)?.let { d.date to it.toDouble() } }
+            WORN, BURN, PER_STEP -> x.days.filter { it.date < x.date }.mapNotNull { d -> pick(d)?.let { d.date to it.toDouble() } }
             else -> x.days.mapNotNull { d -> pick(d)?.let { d.date to it.toDouble() } }
         }
     }
@@ -364,7 +391,7 @@ enum class Metric(val label: String, val unit: String, /** 1 more is better, -1 
     fun format(v: Double): String = when (this) {
         SLEEP -> Scores.hm((v * 60).roundToInt())
         DISTANCE, WATER -> "%.1f".format(v)
-        EFFORT, STRESS, WEIGHT, MOOD, WORN -> "%.1f".format(v)
+        EFFORT, STRESS, WEIGHT, MOOD, WORN, PER_STEP, BREATHS -> "%.1f".format(v)
         else -> "%,d".format(v.roundToInt())
     }
 

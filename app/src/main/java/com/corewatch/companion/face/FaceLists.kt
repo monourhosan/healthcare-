@@ -35,18 +35,51 @@ object FaceLists {
         return wanted.sortedBy { latest.indexOf(it) }
     }
 
-    /** Every word of [query] must be in the face's name or in one of its style names. */
-    fun matches(face: MarketFaces.Face, query: String): Boolean {
+    /** Every word of [query] must be in the face's name, in one of its style names or in one of its [colours]. */
+    fun matches(face: MarketFaces.Face, query: String, colours: Set<FaceColour> = emptySet()): Boolean {
         val words = query.lowercase().split(' ').filter { it.isNotBlank() }
         if (words.isEmpty()) return true
-        val text = (listOf(face.name) + (FaceStyles.of(face.name) - FaceStyle.ALL).map { it.label }).joinToString(" ").lowercase()
+        val text = (listOf(face.name) + (FaceStyles.of(face.name) - FaceStyle.ALL).map { it.label } + colours.map { it.label }).joinToString(" ").lowercase()
         return words.all { it in text }
     }
 
-    /** The same design in other colours: names that differ only in the last word ("Globe Blue", "Globe White"). */
+    /** First words that different designs happen to share ("Red Hand" and "Red Moon" have nothing else in common). */
+    private val SHARED_WORDS = setOf(
+        "Activity", "Blue", "Dot", "Green", "Market face", "Minimal", "Neon", "Night", "One Hand", "Orange", "Pink", "Pixel",
+        "Red", "Ring Minutes", "Violet", "Volt", "Word", "Yellow",
+    )
+
+    /** Faces whose name doesn't say which design they belong to. */
+    private val DESIGNS = mapOf(
+        "Chrono White" to "Chrono White", "Compass Duo" to "Compass Duo", "Duo Teal" to "Compass Duo", "Duo Blue" to "Duo Blue",
+        "Split Grey" to "Split Grey", "Split Line" to "Split Line", "Tall Numerals" to "Tall Numerals", "Tall Ice" to "Tall Numerals",
+        "World Ring" to "World Ring", "World Bronze" to "World Ring",
+    )
+
+    /** What faces of the same design have in common: the name without its last word, the colour ("Globe Blue", "Globe White"). */
+    fun design(name: String): String {
+        DESIGNS[name]?.let { return it }
+        val first = name.substringBeforeLast(' ', "")
+        val alone = first.isEmpty() || first in SHARED_WORDS || name.substringAfterLast(' ').all { it.isDigit() }
+        return if (alone) name else "$first *"
+    }
+
+    /** The same design in other colours. */
     fun similar(face: MarketFaces.Face, all: List<MarketFaces.Face>): List<MarketFaces.Face> {
-        val design = face.name.substringBeforeLast(' ', "")
-        if (design.isEmpty()) return emptyList()
-        return all.filter { it.name != face.name && it.name.substringBeforeLast(' ', "") == design }
+        val design = design(face.name)
+        return all.filter { it.name != face.name && design(it.name) == design }
+    }
+
+    /** One face for each design, the first of it in the list, and how many of its colours the list has. */
+    fun designs(faces: List<MarketFaces.Face>): List<Pair<MarketFaces.Face, Int>> =
+        faces.groupBy { design(it.name) }.values.map { it.first() to it.size }
+
+    /**
+     * Up to [size] different designs for one row of the front page. Faces that other rows have already ([taken]) are
+     * left out, so the rows don't all show the same newest faces.
+     */
+    fun shelf(faces: List<MarketFaces.Face>, taken: Set<String>, size: Int): List<MarketFaces.Face> {
+        val used = taken.map(::design).toSet()
+        return designs(faces).map { it.first }.filter { design(it.name) !in used }.take(size)
     }
 }

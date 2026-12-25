@@ -61,6 +61,13 @@ object Headlines {
             if (abs(d) >= 2) add("night-trend", "heart", "trends:NIGHT", abs(d) / 5.0, 0.9, 0.6, d < 0, "Your heart beats ${abs(d)} ${if (d < 0) "slower" else "faster"} at night than two months ago.")
         }
 
+        HrvState.of(days).let { h ->
+            if (today.hrv != null && h.week != null && h.off != null && (h.state == MarkState.LOW || h.state == MarkState.HIGH)) {
+                val low = h.state == MarkState.LOW
+                add("hrv-week", "heart", "check", abs(h.off) / 2.0, 0.8, 0.8, if (low) false else null, "Your heart-rate variability is ${if (low) "lower" else "higher"} than usual this week: ${h.week.roundToInt()} ms." + if (low) " Your body has more to cope with than usual." else "")
+            }
+        }
+
         // ---- sleep ----
         val slept = days.mapNotNull { d -> d.sleepMin?.let { d.date to it.toDouble() } }
         today.sleepMin?.let { m ->

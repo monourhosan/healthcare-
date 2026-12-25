@@ -50,7 +50,7 @@ private fun km(meters: Int) = "%.1f km".format(meters / 1000.0)
 
 /** Starts and stops an outdoor walk on the watch, so it measures heart rate and steps every minute. */
 @Composable
-private fun StartWalk(vm: AppViewModel) {
+internal fun StartWalk(vm: AppViewModel) {
     val link by vm.ble.state.collectAsStateWithLifecycle()
     val sport by vm.sportState.collectAsStateWithLifecycle()
     when {
@@ -270,6 +270,8 @@ internal fun WalkingPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) 
         k.walks.filter { it.pulse != null && it.minutes >= 30 }.maxByOrNull { it.cadence ?: 0 }?.let { EntryRow("Fastest walk of 30 minutes or more", times.day(it.start), "${it.cadence} steps/min", null) }
     }
     TextButton(onClick = { open("trends:WALKING") }) { Text("Longer trend") }
+    TextButton(onClick = { open("walktest") }) { Text("Walk test: measure your VO₂max") }
+    Dim("After a brisk stretch, stand still for two minutes before you end the recording. Then the app also sees how fast your heart calms down.")
     Dim("The watch has no GPS. Distance is your steps times a step length that it takes from your height, so it can be off by some percent, and more on a day with short steps.")
 }
 

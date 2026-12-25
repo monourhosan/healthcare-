@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
@@ -85,9 +86,10 @@ sealed interface WatchEvent {
 /**
  * Connects to the watch over Bluetooth Low Energy and keeps it linked.
  *
- * Finding the watch works in two steps: a fast scan for a few seconds, and when the watch isn't seen, a background
- * connection request that costs almost no battery and completes by itself when the watch starts advertising (it often
- * stops until somebody taps it). A lost link goes through the same two steps.
+ * Finding the watch works in two steps: a fast scan for a few seconds, and when the watch isn't seen, waiting for it.
+ * The watch may call for only a few seconds after it was woken or restarted. Android's background connection request
+ * listens too rarely for that, so a scan for just this watch ([listen]) runs next to it. A lost link goes through the
+ * same two steps.
  *
  * All GATT operations go through one queue, because Android only allows one at a time.
  * Callers must hold the Bluetooth permissions, and call [connect], [disconnect] and [lookAgain] on the main thread.
@@ -106,6 +108,9 @@ class WatchBleClient(
 
     val state = MutableStateFlow(ConnState.IDLE)
     val connectedName = MutableStateFlow<String?>(null)
+
+    /** The watch didn't answer a search and hasn't been linked since, so the user may have to do something about it. */
+    val missing = MutableStateFlow(false)
     val found = MutableStateFlow<List<FoundDevice>>(emptyList())
     val characteristics = MutableStateFlow<List<GattCharInfo>>(emptyList())
     val deviceInfo = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -183,12 +188,7 @@ class WatchBleClient(
                 val d = FoundDevice(name, result.device.address, result.rssi)
                 found.update { list -> (list.filterNot { it.address == d.address } + d).sortedByDescending { it.rssi } }
             }
-            if (scan == Scan.SEARCH && result.device.address.equals(targetAddress, ignoreCase = true)) {
-                stopScanInternal()
-                lastDevice = result.device
-                if (Build.VERSION.SDK_INT >= 35) saveAddressType(result.device.addressType)
-                connectDevice(result.device, name)
-            }
+            if (scan == Scan.SEARCH) heard(result)
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -197,6 +197,44 @@ class WatchBleClient(
             stopScanInternal()
             if (was == Scan.SEARCH && gatt == null) waitForWatch() else settle()
         }
+    }
+
+    /** The watch is calling: connect right away, it may stop again within seconds. */
+    private fun heard(result: ScanResult) {
+        if (!result.device.address.equals(targetAddress, ignoreCase = true)) return
+        if (state.value == ConnState.CONNECTED || state.value == ConnState.CONNECTING) return
+        // The phone may be asleep: stay awake until the link service takes over.
+        runCatching { linkUpLock.acquire(60_000) }
+        stopScanInternal()
+        lastDevice = result.device
+        if (Build.VERSION.SDK_INT >= 35) saveAddressType(result.device.addressType)
+        log("Heard the watch (${result.rssi} dBm)")
+        connectDevice(result.device, result.scanRecord?.deviceName ?: result.device.name)
+    }
+
+    private var listening = false
+
+    private val listenCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) { if (listening) heard(result) }
+        override fun onScanFailed(errorCode: Int) { listening = false; log("Can't listen for the watch (error $errorCode)") }
+    }
+
+    /**
+     * Listens for this one watch about a quarter of the time while the app waits for it, also with the screen off.
+     * After half an hour Android itself turns that down to a tenth.
+     */
+    private fun listen(target: String) {
+        if (listening) return
+        val scanner = adapter?.bluetoothLeScanner?.takeIf { isBluetoothOn } ?: return
+        val filter = listOf(ScanFilter.Builder().setDeviceAddress(target).build())
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
+        listening = runCatching { scanner.startScan(filter, settings, listenCallback) }.onFailure { log("Can't listen for the watch: ${it.message}") }.isSuccess
+    }
+
+    private fun stopListening() {
+        if (!listening) return
+        listening = false
+        runCatching { adapter?.bluetoothLeScanner?.stopScan(listenCallback) }
     }
 
     /** Lists the devices nearby (General page). A link that is up isn't touched. */
@@ -246,6 +284,7 @@ class WatchBleClient(
         if (a != targetAddress) {
             dropLink()
             lastDevice = null
+            missing.value = false
             targetAddress = a
             state.value = ConnState.IDLE
         }
@@ -257,13 +296,14 @@ class WatchBleClient(
     /** Ends the link and stops looking for the watch. */
     fun disconnect() {
         targetAddress = null
+        missing.value = false
         dropLink()
         state.value = ConnState.IDLE
     }
 
     /** A short extra search while the app waits for the watch, for example because the user just opened the app. */
-    fun lookAgain() {
-        if (state.value == ConnState.WAITING && scan == Scan.NONE) search()
+    fun lookAgain(quiet: Boolean = false) {
+        if (state.value == ConnState.WAITING && scan == Scan.NONE) search(quiet)
     }
 
     /**
@@ -297,11 +337,14 @@ class WatchBleClient(
         val device = lastDevice
             ?: if (Build.VERSION.SDK_INT >= 33 && type in 0..1) a.getRemoteLeDevice(target, type) else a.getRemoteDevice(target)
         state.value = ConnState.WAITING
+        missing.value = true
         log("The watch is asleep or out of reach. Waiting for it in the background.")
         gatt = device.connectGatt(context, true, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        listen(target)
     }
 
     private fun connectDevice(device: BluetoothDevice, name: String?) {
+        stopListening()
         closeGatt()
         state.value = ConnState.CONNECTING
         name?.let { connectedName.value = it }
@@ -347,6 +390,7 @@ class WatchBleClient(
     private fun dropLink() {
         handler.removeCallbacks(retry)
         stopScanInternal()
+        stopListening()
         val wasUp = state.value == ConnState.CONNECTED
         closeGatt()
         if (wasUp) protocol.onDisconnected()
@@ -382,6 +426,7 @@ class WatchBleClient(
                 when (newState) {
                     BluetoothProfile.STATE_CONNECTED -> {
                         stopScanInternal()
+                        stopListening()
                         handler.removeCallbacks(retry)
                         if (state.value != ConnState.CONNECTING) {
                             state.value = ConnState.CONNECTING
@@ -459,6 +504,7 @@ class WatchBleClient(
         connectedAt = SystemClock.elapsedRealtime()
         byUuid = g.services.flatMap { it.characteristics }.associateBy { it.uuid }
         state.value = ConnState.CONNECTED
+        missing.value = false
         val chars = g.services.flatMap { s -> s.characteristics.map { GattCharInfo(s.uuid, it.uuid, it.properties) } }
         characteristics.value = chars
         log("Connected. ${g.services.size} services, ${chars.size} characteristics.")

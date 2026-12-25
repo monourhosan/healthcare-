@@ -1,5 +1,6 @@
 package com.corewatch.companion
 
+import com.corewatch.companion.face.FaceColour
 import com.corewatch.companion.face.FaceLists
 import com.corewatch.companion.face.MarketFaces
 import org.junit.Assert.assertEquals
@@ -48,6 +49,44 @@ class FaceListsTest {
         assertEquals(listOf("Globe White"), FaceLists.similar(all[0], all).names())
         assertEquals(listOf("Live 1 Coral"), FaceLists.similar(all[2], all).names())
         assertEquals(emptyList<String>(), FaceLists.similar(all[5], all).names())
+    }
+
+    @Test fun `faces that only share a first word are not the same design`() {
+        val all = listOf("Red Hand", "Red Moon", "Volt Run", "Volt Pill", "Split Line", "Split Red", "Split Blue", "Tall Ice", "Tall Mint", "Market face 1", "Market face 2").map { face(it) }
+        listOf(0, 1, 2, 3, 4, 7, 9).forEach { assertEquals(all[it].name, emptyList<String>(), FaceLists.similar(all[it], all).names()) }
+        assertEquals(listOf("Split Blue"), FaceLists.similar(all[5], all).names())
+    }
+
+    @Test fun `each design is listed once with its number of colours`() {
+        val all = listOf("Globe Blue", "Paper", "Globe White", "Red Hand", "Red Moon").map { face(it) }
+        assertEquals(listOf("Globe Blue" to 2, "Paper" to 1, "Red Hand" to 1, "Red Moon" to 1), FaceLists.designs(all).map { it.first.name to it.second })
+    }
+
+    @Test fun `a row leaves out designs that another row has`() {
+        val all = listOf("Globe Blue", "Paper", "Globe White", "Red Hand", "Red Moon").map { face(it) }
+        assertEquals(listOf("Paper", "Red Hand"), FaceLists.shelf(all, setOf("Globe White"), 2).names())
+        assertEquals(emptyList<String>(), FaceLists.shelf(all, all.names().toSet(), 5).names())
+    }
+
+    @Test fun `search finds a colour that is not in the name`() {
+        assertTrue(FaceLists.matches(face("Paper"), "blue paper", setOf(FaceColour.BLUE)))
+        assertFalse(FaceLists.matches(face("Paper"), "blue"))
+    }
+
+    @Test fun `colours come from the picture`() {
+        val black = 0xFF000000.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val red = 0xFFFF2010.toInt()
+        val blue = 0xFF1040FF.toInt()
+        fun picture(vararg parts: Pair<Int, Int>) = parts.flatMap { (c, n) -> List(n) { c } }.toIntArray()
+        assertEquals(setOf(FaceColour.MONO), FaceColour.of(picture(black to 900, white to 100)))
+        assertEquals(setOf(FaceColour.MONO), FaceColour.of(picture(black to 100)))
+        assertEquals(setOf(FaceColour.MONO), FaceColour.of(picture(black to 800, white to 195, red to 5)))
+        assertEquals(setOf(FaceColour.RED), FaceColour.of(picture(black to 800, white to 100, red to 100)))
+        assertEquals(setOf(FaceColour.RED), FaceColour.of(picture(red to 100, blue to 20)))
+        assertEquals(setOf(FaceColour.RED, FaceColour.BLUE), FaceColour.of(picture(red to 100, blue to 90)))
+        assertEquals(setOf(FaceColour.GREEN), FaceColour.of(picture(0xFF30D060.toInt() to 50)))
+        assertEquals(setOf(FaceColour.YELLOW), FaceColour.of(picture(0xFFFFE010.toInt() to 50)))
     }
 
     @Test fun `an update refreshes what is there and leaves deleted faces deleted`() {

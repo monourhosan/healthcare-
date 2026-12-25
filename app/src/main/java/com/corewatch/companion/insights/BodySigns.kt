@@ -92,6 +92,8 @@ object Signs {
         val oxygen = Baseline.before(days, end) { it.spo2?.toDouble() }
         val o2 = today.spo2 ?: yesterday?.spo2
         if (oxygen != null && o2 != null && oxygen.usual - o2 >= maxOf(2.0, 2 * oxygen.spread)) add("Blood oxygen $o2 %, usual ${oxygen.usual.roundToInt()} %")
+        val breath = Baseline.before(days, end) { it.breaths }
+        if (breath != null && today.breaths != null && today.breaths - breath.usual >= maxOf(2.5, 2 * breath.spread)) add("${today.breaths.roundToInt()} breaths a minute, usual ${breath.usual.roundToInt()}")
         val sleep = Baseline.before(days, end) { it.sleepMin?.toDouble() }
         if (sleep != null && today.sleepMin != null) {
             val d = today.sleepMin - sleep.usual

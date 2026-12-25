@@ -89,6 +89,10 @@ internal fun dayLog(logs: Logs, day: LocalDate, zone: ZoneId): List<Pair<String,
     logs.on(LogKind.HABIT, day, zone).filter { it.value > 0 }.takeIf { it.isNotEmpty() }?.let { add("Habits" to it.joinToString { e -> e.text.lowercase() }) }
     logs.on(LogKind.MEDICINE, day, zone).takeIf { it.isNotEmpty() }?.let { add("Medicines taken" to "${it.size}") }
     logs.on(LogKind.GLUCOSE, day, zone).lastOrNull()?.let { add("Blood sugar" to glucoseText(it.value, false)) }
+    logs.on(LogKind.HRV, day, zone).firstOrNull()?.let { add("Heart-rate variability" to "%.0f ms".format(it.value)) }
+    logs.on(LogKind.CUFF, day, zone).lastOrNull()?.let { add("Blood pressure, cuff" to "%.0f/%.0f".format(it.value, it.value2 ?: 0.0)) }
+    logs.on(LogKind.TEST, day, zone).lastOrNull()?.let { add("Walk test, VO₂max" to "%.0f".format(it.value)) }
+    logs.on(LogKind.LAB, day, zone).mapNotNull(com.corewatch.companion.insights.Labs::result).forEach { add(it.test.name to it.text) }
     logs.on(LogKind.GUIDED, day, zone).forEach { add(it.text to "${it.value.roundToInt()} min") }
     logs.on(LogKind.BREATHE, day, zone).takeIf { it.isNotEmpty() }?.let { add("Breathing" to "${it.sumOf { e -> e.value }.roundToInt()} min") }
     logs.on(LogKind.STRENGTH, day, zone).takeIf { it.isNotEmpty() }?.let { add("Strength sets" to "${it.size}") }

@@ -18,8 +18,10 @@ import com.corewatch.companion.face.DialBuilder
 import com.corewatch.companion.face.FaceData
 import com.corewatch.companion.face.FaceElement
 import com.corewatch.companion.face.FacePreviews
+import com.corewatch.companion.face.FaceColour
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import com.corewatch.companion.face.MarketFaces
-import com.corewatch.companion.face.warm
 import com.corewatch.companion.face.WatchFace
 import com.corewatch.companion.face.WatchFaceRenderer
 import com.corewatch.companion.face.WatchFaceStore
@@ -462,9 +464,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) { marketStore.list() }
             marketFaces.value = list
-            FacePreviews.warm(list)
+            // Decodes all pictures ahead of time, so the gallery scrolls without empty frames, and reads their colours,
+            // a few at a time so that the colour filter fills up while this runs. Faces seen before are skipped.
+            list.filter { it !in faceColours.value }.chunked(20).forEach { some ->
+                val found = withContext(Dispatchers.Default) { some.map { async { it to FacePreviews.colours(it) } }.awaitAll() }
+                faceColours.update { it + found }
+            }
         }
     }
+
+    /** The main colours of each face, for the colour filter. Empty until the pictures have been looked at. */
+    val faceColours = MutableStateFlow<Map<MarketFaces.Face, Set<FaceColour>>>(emptyMap())
 
     fun importMarketFaces(uris: List<android.net.Uri>) {
         if (uris.isEmpty()) return

@@ -25,6 +25,10 @@ import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Biotech
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bloodtype
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -108,17 +112,18 @@ private const val LOOK_BACK = "Progress"
 
 /** Everything the Today tab can open from its lists. */
 private enum class Tool(val key: String, val label: String, val group: String, val icon: ImageVector, val tint: Color) {
+    MARKERS("markers", "Biomarkers", BODY, Icons.Filled.Biotech, HeartRed),
     SIGNS("signs", "Body signs", BODY, Icons.Filled.HealthAndSafety, HeartRed),
     REGULAR("regular", "Regular sleep", BODY, Icons.Filled.Schedule, SleepPurple),
     BURN("burn", "Calories burned", BODY, Icons.Filled.LocalFireDepartment, ActivityOrange),
     ENERGY("energy", "Energy", BODY, Icons.Filled.BatteryChargingFull, EnergyBlue),
     STRESS("stress", "Stress", BODY, Icons.Filled.Psychology, BodyPurple),
-    VITALS("vitals", "Vitals", BODY, Icons.Filled.MonitorHeart, HeartRed),
     PLAN("plan", "Tonight's sleep", BODY, Icons.Filled.Bedtime, SleepPurple),
     FITNESS("fitness", "Fitness age", BODY, Icons.Filled.Spa, FoodGreen),
     CYCLE("cycle", "Cycle", BODY, Icons.Filled.EventRepeat, HeartRed),
 
     WALKING("walking", "Walking", TRAIN, Icons.Filled.Hiking, ActivityOrange),
+    WALKTEST("walktest", "Walk test", TRAIN, Icons.Filled.Speed, ActivityOrange),
     LOAD("load", "Training load", TRAIN, Icons.Filled.TrendingUp, ActivityOrange),
     GUIDED("guided", "Guided workouts", TRAIN, Icons.Filled.SelfImprovement, ActivityOrange),
     PLANS("plans", "Training plans", TRAIN, Icons.Filled.DirectionsRun, ActivityOrange),
@@ -126,6 +131,9 @@ private enum class Tool(val key: String, val label: String, val group: String, v
     STRENGTH("strength", "Strength log", TRAIN, Icons.Filled.FitnessCenter, Color(0xFF8E8E93)),
     WORKOUTS("workouts", "Your workouts", TRAIN, Icons.Filled.DirectionsWalk, ActivityOrange),
 
+    CHECK("check", "Morning check", TRACK, Icons.Filled.MonitorHeart, HeartRed),
+    CUFF("cuff", "Blood pressure", TRACK, Icons.Filled.Favorite, HeartRed),
+    LABS("labs", "Blood tests", TRACK, Icons.Filled.Science, BodyPurple),
     WATER("water", "Water", TRACK, Icons.Filled.LocalDrink, OxygenBlue),
     FOOD("food", "Food", TRACK, Icons.Filled.Restaurant, FoodGreen),
     WEIGHT("weight", "Weight", TRACK, Icons.Filled.MonitorWeight, BodyPurple),
@@ -145,7 +153,7 @@ private enum class Tool(val key: String, val label: String, val group: String, v
 }
 
 /** The keys of all pages: those in the lists and those that only other pages open. */
-private val PAGES = Tool.entries.map { it.key }.toSet() + setOf("readiness", "move", "profile", "session", "workout", "day", "tools", "all", "weighing", "weighings", "compare", "scale", "people", "person")
+private val PAGES = Tool.entries.map { it.key }.toSet() + setOf("readiness", "vitals", "move", "profile", "session", "workout", "day", "tools", "all", "weighing", "weighings", "compare", "scale", "people", "person")
 
 /**
  * The Today tab: how you are, what the day is good for, and one tap to everything else. Pages are named by a key, some
@@ -198,6 +206,11 @@ fun TodayScreen(
         "energy" -> with("Energy") { EnergyPage(it) }
         "stress" -> with("Stress") { StressPage(it, ::open) }
         "vitals" -> with("Vitals") { VitalsPage(vm, it) }
+        "markers" -> with("Biomarkers") { MarkersPage(it, ::open) }
+        "check" -> with("Morning check") { CheckPage(vm, it) }
+        "cuff" -> shown("Blood pressure") { CuffPage(vm, ::open) }
+        "labs" -> shown("Blood tests") { LabsPage(vm) }
+        "walktest" -> with("Walk test") { WalkTestPage(vm, it, ::open) }
         "signs" -> with("Body signs") { SignsPage(vm, it) }
         "regular" -> with("Regular sleep") { RegularPage(vm, it) }
         "fitness" -> with("Fitness age") { FitnessPage(it, ::open) }
@@ -257,6 +270,12 @@ private fun inUse(used: Map<String, String>, logs: Logs, x: Insights?, medicines
     fun logged(vararg k: LogKind) = k.any { (logs.latest(it)?.time ?: 0L) >= since }
     return buildSet {
         addAll(used.filterValues { it >= from.toString() }.keys)
+        // The overview of all others is always at hand.
+        add(Tool.MARKERS.key)
+        if (logged(LogKind.HRV)) add(Tool.CHECK.key)
+        if (logged(LogKind.CUFF)) add(Tool.CUFF.key)
+        if (logged(LogKind.LAB)) add(Tool.LABS.key)
+        if (logged(LogKind.TEST)) add(Tool.WALKTEST.key)
         if (logged(LogKind.WATER)) add(Tool.WATER.key)
         if (logged(LogKind.FOOD)) add(Tool.FOOD.key)
         if (logged(LogKind.WEIGHT)) add(Tool.WEIGHT.key)
@@ -415,7 +434,11 @@ private fun status(t: Tool, x: Insights?, logs: Logs, medicines: List<Medicine>)
         Tool.REGULAR -> x?.let { i -> i.regular?.let { "${it.index} of 100, ${it.word.lowercase()}" } ?: "Learning, ${i.regularity.days} of ${SleepRegularity.MIN_DAYS} days" }
         Tool.ENERGY -> x?.energy?.lastOrNull()?.let { "${it.level.roundToInt()} of 100, ${Energy.word(it.level).lowercase()}" }
         Tool.STRESS -> x?.today?.stress?.let { "%.1f of 3, ${HeartMath.stressWord(it).lowercase()}".format(it) } ?: "Not enough samples yet today"
-        Tool.VITALS -> x?.vitals?.let { v -> val out = v.count { it.stands }; if (v.isEmpty()) "No recent readings" else if (v.none { it.inRange != null }) "Learning your usual range" else if (out == 0) "All in your usual range" else "$out outside your usual range" }
+        Tool.MARKERS -> x?.markers?.let { m -> if (m.compared.isEmpty()) "Learning what is normal for you" else if (m.outside.isEmpty()) "All ${m.compared.size} in range" else "${m.compared.size - m.outside.size} of ${m.compared.size} in range" }
+        Tool.CHECK -> x?.hrv?.let { h -> if (h.week != null) "Variability ${h.week.roundToInt()} ms, 7-day average" else if (h.mornings > 0) "Learning, ${h.mornings} of ${Baseline.MIN} mornings" else null } ?: "Heart-rate variability, breathing"
+        Tool.CUFF -> x?.cuff?.takeIf { it.sys != null }?.let { "${it.sys}/${it.dia}, ${it.level!!.word.lowercase()}" } ?: "Readings from an arm cuff"
+        Tool.LABS -> logs.of(LogKind.LAB).takeIf { it.isNotEmpty() }?.let { l -> "${l.map { it.text }.distinct().size} tests, last ${l.last().time.toDay(zone).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))}" } ?: "Cholesterol, HbA1c, vitamins and more"
+        Tool.WALKTEST -> logs.of(LogKind.TEST).lastOrNull()?.let { "VO₂max ${it.value.roundToInt()}, ${it.time.toDay(zone).format(shortDay)}" } ?: "One mile measures your VO₂max"
         Tool.PLAN -> x?.sleepLeft?.let { "Past your bedtime, ${Scores.hm(it)} left" } ?: x?.sleepPlan?.let { "Asleep by ${SleepAnalysis.clockOfMinutes(it.bedMinute)} for ${Scores.hm(it.needMin)}" }
         Tool.FITNESS -> x?.fitness?.let { "${it.fitnessAge}, VO₂max about ${it.vo2max.roundToInt()}" } ?: "Needs your details"
         Tool.CYCLE -> logs.of(LogKind.PERIOD).takeIf { it.isNotEmpty() }?.let { l -> Cycle.of(l.map { it.time.toDay(zone) }, today).next?.let { "Next period about ${it.format(shortDay)}" } } ?: "Period calendar and prediction"

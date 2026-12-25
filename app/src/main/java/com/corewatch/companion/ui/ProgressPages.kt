@@ -87,7 +87,7 @@ internal fun TrendsPage(vm: AppViewModel, x: Insights, start: String = "") {
             TimeChart(
                 points, m.tint(), ms(from), ms(x.date), "Touch the chart to read a day.", { p -> "${java.time.Instant.ofEpochMilli(p.first).atZone(zone).toLocalDate().format(shortDay)}: ${m.withUnit(p.second)}" },
                 marks.map { ms(it) to "${it.dayOfMonth} ${it.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())}" },
-                y = { v -> if (m == Metric.SLEEP) "%.0f h".format(v) else if (m == Metric.EFFORT || m == Metric.STRESS || m == Metric.DISTANCE || m == Metric.WATER) "%.1f".format(v) else "%,.0f".format(v) },
+                y = { v -> if (m == Metric.SLEEP) "%.0f h".format(v) else if (m == Metric.EFFORT || m == Metric.STRESS || m == Metric.DISTANCE || m == Metric.WATER || m == Metric.PER_STEP) "%.1f".format(v) else "%,.0f".format(v) },
                 gap = if (length > 90) 8 * 86_400_000L else 3 * 86_400_000L, dots = t.points.size <= 31, line = t.average, height = 200.dp,
             )
             Dim("The dashed line is the average.")
@@ -99,10 +99,10 @@ internal fun TrendsPage(vm: AppViewModel, x: Insights, start: String = "") {
 }
 
 private fun Metric.tint() = when (this) {
-    Metric.STEPS, Metric.DISTANCE, Metric.ACTIVE, Metric.CALORIES, Metric.EFFORT, Metric.WALKING, Metric.BURN -> ActivityOrange
+    Metric.STEPS, Metric.DISTANCE, Metric.ACTIVE, Metric.CALORIES, Metric.EFFORT, Metric.WALKING, Metric.BURN, Metric.WALK_DROP, Metric.PER_STEP -> ActivityOrange
     Metric.WEIGHT, Metric.STRESS -> BodyPurple
     Metric.SLEEP, Metric.SLEEP_SCORE, Metric.REGULAR, Metric.MOOD -> SleepPurple
-    Metric.HEART, Metric.RESTING, Metric.NIGHT, Metric.WALK_HR, Metric.PRESSURE -> HeartRed
+    Metric.HEART, Metric.RESTING, Metric.NIGHT, Metric.WALK_HR, Metric.PRESSURE, Metric.CUFF, Metric.HRV, Metric.DIP -> HeartRed
     Metric.EATEN -> FoodGreen
     else -> OxygenBlue
 }

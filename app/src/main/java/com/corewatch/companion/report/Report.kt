@@ -14,6 +14,7 @@ import com.corewatch.companion.data.Logs
 import com.corewatch.companion.data.toDay
 import com.corewatch.companion.insights.DayFacts
 import com.corewatch.companion.insights.Insights
+import com.corewatch.companion.insights.Labs
 import com.corewatch.companion.insights.Metric
 import com.corewatch.companion.insights.Scores
 import com.corewatch.companion.insights.Trend
@@ -29,9 +30,11 @@ class ReportLine(val metric: Metric, val now: String, val before: String?, val c
 /** The last 7 or 30 days in numbers, on the screen and as a PDF to keep or to give to a doctor. */
 class Report(val from: LocalDate, val to: LocalDate, val lines: List<ReportLine>, val notes: List<Pair<String, String>>, val days: List<DayFacts>) {
     companion object {
+        private val day get() = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+
         private val METRICS = listOf(
-            Metric.WALKING, Metric.WALK_HR, Metric.STEPS, Metric.DISTANCE, Metric.BURN, Metric.ACTIVE, Metric.EFFORT, Metric.SLEEP, Metric.SLEEP_SCORE, Metric.REGULAR, Metric.READINESS, Metric.RESTING, Metric.NIGHT, Metric.HEART,
-            Metric.STRESS, Metric.OXYGEN, Metric.PRESSURE, Metric.WEIGHT, Metric.WATER, Metric.EATEN, Metric.MOOD,
+            Metric.WALKING, Metric.WALK_HR, Metric.STEPS, Metric.DISTANCE, Metric.BURN, Metric.ACTIVE, Metric.EFFORT, Metric.SLEEP, Metric.SLEEP_SCORE, Metric.REGULAR, Metric.READINESS, Metric.RESTING, Metric.NIGHT, Metric.HRV, Metric.DIP, Metric.HEART,
+            Metric.STRESS, Metric.OXYGEN, Metric.BREATHS, Metric.CUFF, Metric.PRESSURE, Metric.WEIGHT, Metric.WATER, Metric.EATEN, Metric.MOOD,
         )
 
         /** [length] full days up to yesterday. Today isn't over yet and would pull every average down. */
@@ -57,6 +60,10 @@ class Report(val from: LocalDate, val to: LocalDate, val lines: List<ReportLine>
                 val sys = days.mapNotNull { it.sys }
                 val dia = days.mapNotNull { it.dia }
                 if (sys.isNotEmpty() && dia.isNotEmpty()) add("Blood pressure, average (wrist estimate)" to "${sys.average().roundToInt()}/${dia.average().roundToInt()} mmHg")
+                entries(LogKind.CUFF).filter { it.value2 != null }.takeIf { it.isNotEmpty() }?.let { c -> add("Blood pressure from a cuff, ${c.size} ${if (c.size == 1) "reading" else "readings"}" to "${c.map { it.value }.average().roundToInt()}/${c.map { it.value2!! }.average().roundToInt()} mmHg") }
+                x.fitness?.takeIf { it.measured != null }?.let { add("VO₂max from a one-mile walk" to "${it.vo2max.roundToInt()} ml/kg/min") }
+                // Blood tests are rare, so the newest result of each counts, whenever it was.
+                Labs.results(logs).forEach { (test, l) -> l.last().let { r -> add("${test.name}, ${r.entry.time.toDay(x.zone).format(day)}" to r.text + (r.range.text(r.unit)?.let { " (range $it)" } ?: "")) } }
                 entries(LogKind.GLUCOSE).takeIf { it.isNotEmpty() }?.let { g -> add("Blood sugar, ${g.size} readings" to "%.1f to %.1f mmol/L".format(g.minOf { it.value }, g.maxOf { it.value })) }
                 entries(LogKind.MEDICINE).groupBy { it.text }.forEach { (n, l) -> add("$n taken" to "${l.size} times") }
             }
@@ -64,7 +71,6 @@ class Report(val from: LocalDate, val to: LocalDate, val lines: List<ReportLine>
         }
     }
 
-    private val day = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
     val title get() = "${from.format(day)} to ${to.format(day)}"
 
     /** Writes the report into the app's cache and returns the file. A4, in points. */

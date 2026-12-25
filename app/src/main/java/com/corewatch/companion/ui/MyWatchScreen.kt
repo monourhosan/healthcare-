@@ -68,13 +68,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.corewatch.companion.AppViewModel
 import com.corewatch.companion.ble.ConnState
 import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.face.FacePreviews
 import com.corewatch.companion.face.MarketFaces
 import com.corewatch.companion.face.rememberFacePreview
+import kotlinx.coroutines.delay
 
 internal class SettingRow(
     val title: String,
@@ -154,6 +158,10 @@ private fun Home(
     val live = liveHr.takeIf { state == ConnState.CONNECTED }
     val lastHr = data.latest(ReadingType.HEART_RATE)?.takeIf { times.isToday(it.time, now) }
     LaunchedEffect(Unit) { vm.refreshMarketFaces() }
+    val missing by vm.ble.missing.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Whoever looks at this page wants the link back, so keep searching: a watch that was just woken is found within a second or two.
+    LaunchedEffect(missing) { if (missing) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { vm.ble.lookAgain(quiet = true); delay(5_000) } } }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var query by rememberSaveable { mutableStateOf("") }
@@ -215,6 +223,21 @@ private fun Home(
                 Text(
                     if (address.isEmpty()) "No watch chosen yet · open General below" else if (state == ConnState.WAITING) "Waiting for the watch · tap it to wake it" else state.label + (battery?.let { " · Battery $it%" } ?: ""),
                     color = if (state == ConnState.CONNECTED) ink(LinkGreen) else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (missing && address.isNotEmpty() && state != ConnState.BLUETOOTH_OFF) SectionCard {
+            Text(if (state == ConnState.CONNECTING) "Found it, connecting…" else "The watch doesn't answer", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("1. Tap its screen, and keep it next to the phone.")
+            Text("2. Still nothing? Switch the watch off and on again, or put it on its charger for a moment.")
+            Text("3. If another phone or app is linked to it, disconnect it there. A watch talks to only one at a time.")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Searching. It links by itself, and the watch then hands over what it measured." + if (syncedAt > 0) " Last contact: ${times.full(syncedAt)}." else "",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

@@ -28,6 +28,8 @@ class Walk(
     val drift: Int?,
     /** Burned from start to end, everything included. */
     val kcal: Int?,
+    /** How many beats the heart slowed down in the two minutes after brisk walking stopped, see [Walks.drop]. */
+    val drop: Int? = null,
 )
 
 /** Finds walks: those recorded on the watch, and those that only show in the steps. */
@@ -40,6 +42,9 @@ object Walks {
 
     /** The watch counts a walk as "walking" from here on, in steps a minute. Fewer is standing around. */
     private const val GOING = 60
+
+    /** A step or two on the spot. */
+    private const val STANDING = 15
     private const val MIN = 60_000L
 
     /** Steps a minute from which walking is hard work, which starts earlier at a higher age (CADENCE-Adults). */
@@ -102,8 +107,23 @@ object Walks {
             m.sumOf { it.value }.toInt(), m.sumOf { it.value2 ?: (it.value * stepM) }.roundToInt(), going.map { it.value }.average().roundToInt(),
             steady.takeIf { it.size >= 10 }?.let { l -> Stats.median(l.map { it.second })?.roundToInt() },
             if (a.size >= 10 && b.size >= 10) (b.map { it.second }.average() - a.map { it.second }.average()).roundToInt() else null,
-            kcal(m.map { it.value }, body, stepM),
+            kcal(m.map { it.value }, body, stepM), drop(all, heart.within(all.first().time, all.last().time + 3 * MIN)),
         )
+    }
+
+    /**
+     * How fast the heart calms down: the beats it lost in the two minutes after three brisk ones, when the walker stood
+     * still. The last such stop of the recording counts. Null when there was none, or when the recording ended with the walk.
+     */
+    fun drop(minutes: List<Reading>, heart: List<Reading>): Int? {
+        val pulse = heart.associate { it.time to it.value }
+        val steps = minutes.associate { it.time to it.value }
+        return minutes.mapNotNull { m ->
+            val end = m.time + MIN
+            val brisk = (0..2).all { (steps[m.time - it * MIN] ?: 0.0) >= BRISK }
+            if (!brisk || (0..1).any { (steps[end + it * MIN] ?: 0.0) > STANDING }) return@mapNotNull null
+            pulse[end]?.let { a -> pulse[end + 2 * MIN]?.let { b -> (a - b).roundToInt() } }
+        }.lastOrNull()?.takeIf { it > 0 }
     }
 
     /**

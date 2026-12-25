@@ -57,7 +57,8 @@ class SleepPlan(val needMin: Int, val goalMin: Int, val debtMin: Int, val effort
     fun leftIfLate(minuteOfDay: Int): Int? = Math.floorMod(minuteOfDay - bedMinute, 1440).let { since -> (needMin - since).takeIf { since >= 15 && it > 0 } }
 }
 
-class Fitness(val vo2max: Double, val fitnessAge: Int, val rest: Int)
+/** [measured] is the day of the walk test, null for an estimate. */
+class Fitness(val vo2max: Double, val fitnessAge: Int, val rest: Int?, val measured: LocalDate? = null)
 
 object Scores {
     /** A week with this load has about an hour of moderate exercise on most days. */
@@ -98,6 +99,18 @@ object Scores {
                 if (p >= 80) "Not more than your body is used to." else "More than you are used to, so your body is still recovering.", 20,
             )
         }
+        if (d.hrv != null) HrvState.of(days, index).let { h ->
+            if (h.off == null) return@let
+            val p = interp(h.off, -2.0 to 25.0, -0.75 to 65.0, 0.0 to 88.0, 1.0 to 100.0).roundToInt()
+            parts += Part(
+                "Heart-rate variability", p, "${h.week!!.roundToInt()} ms",
+                when (h.state) {
+                    MarkState.LOW -> "Your average of 7 days is lower than usual for you. Hard training, stress, alcohol or an infection can do that."
+                    MarkState.HIGH -> "Your average of 7 days is higher than usual for you."
+                    else -> "Your average of 7 days is normal for you."
+                }, 15,
+            )
+        }
         val recent = (before + d).filter { it.date > d.date.minusDays(3) }.mapNotNull { it.sleepMin }
         if (recent.size >= 2) {
             val debt = recent.sumOf { (sleepGoalMin - it).coerceAtLeast(0) }
@@ -130,7 +143,7 @@ object Scores {
     }
 
     /** Compares the newest values with what is usual for the user, see [Baseline]. */
-    fun vitals(days: List<DayFacts>, today: LocalDate): List<Vital> {
+    fun vitals(days: List<DayFacts>, today: LocalDate, /** The watch agrees with the user's cuff. */ cuffFits: Boolean = false): List<Vital> {
         val out = mutableListOf<Vital>()
         fun add(name: String, unit: String, slack: Double, calibrated: Boolean = true, pick: (DayFacts) -> Double?) {
             val i = days.indexOfLast { pick(it) != null }
@@ -141,9 +154,10 @@ object Scores {
         add("Heart rate at night", "bpm", 3.0) { it.nightRate }
         add("Resting heart rate", "bpm", 3.0) { it.sureRest }
         add("Blood oxygen", "%", 1.5) { it.spo2?.toDouble() }
+        add("Breathing rate", "a minute", 2.0) { it.breaths }
         add("Sleep", "h", 0.75) { it.sleepMin?.let { m -> m / 60.0 } }
-        add("Blood pressure, upper", "mmHg", 6.0, calibrated = false) { it.sys?.toDouble() }
-        add("Blood pressure, lower", "mmHg", 5.0, calibrated = false) { it.dia?.toDouble() }
+        add("Blood pressure, upper", "mmHg", 6.0, calibrated = cuffFits) { it.sys?.toDouble() }
+        add("Blood pressure, lower", "mmHg", 5.0, calibrated = cuffFits) { it.dia?.toDouble() }
         return out
     }
 
@@ -159,9 +173,12 @@ object Scores {
         return SleepPlan(need, goalMin, debtPart, effortPart, nap, wakeMinute, ReminderRules.sleepBy(wakeMinute, need), debt)
     }
 
-    fun fitness(days: List<DayFacts>, body: Body): Fitness? {
+    /** [test] is the newest walk test that still counts. It is better than any estimate. */
+    fun fitness(days: List<DayFacts>, body: Body, test: Pair<LocalDate, Double>? = null): Fitness? {
         val recent = days.takeLast(28)
-        val rest = recent.mapNotNull { it.restingHr }.takeLast(14).takeIf { it.size >= 3 }?.sorted()?.let { it[it.size / 2] } ?: return null
+        val rest = recent.mapNotNull { it.restingHr }.takeLast(14).takeIf { it.size >= 3 }?.sorted()?.let { it[it.size / 2] }
+        if (test != null && body.sex != Sex.UNSET) return Fitness(test.second, HeartMath.fitnessAge(test.second, body.sex), rest, test.first)
+        if (rest == null) return null
         val worn = recent.count { it.hrAvg != null }.coerceAtLeast(1)
         val active = recent.sumOf { it.activeMin } * 7 / worn
         val vo2 = HeartMath.vo2max(body, rest, active) ?: return null

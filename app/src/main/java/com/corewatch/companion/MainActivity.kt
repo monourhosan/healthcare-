@@ -123,6 +123,13 @@ class MainActivity : ComponentActivity() {
                         if (b.size >= 15) vm.hub.scale.heard(b, b.sliceArray(9..14).joinToString(":") { x -> "%02X".format(x) }, i.getLongExtra("at", System.currentTimeMillis()))
                         return
                     }
+                    // adb ... --ez chest true: records the motion sensor for 10 s and writes its noise to the log.
+                    if (i.getBooleanExtra("chest", false)) {
+                        val s = com.corewatch.companion.phone.ChestSensor(this@MainActivity)
+                        android.util.Log.i("CoreWatch", "chest sensor usable ${s.usable}, started ${s.start()}")
+                        window.decorView.postDelayed({ s.stop(); android.util.Log.i("CoreWatch", "chest sensor: ${s.noise()}") }, 10_000)
+                        return
+                    }
                     // adb ... --es reminder morning|signs|battery|bedtime: shows that reminder now, to see how it looks.
                     i.getStringExtra("reminder")?.let { kind ->
                         val r = vm.hub.reminders

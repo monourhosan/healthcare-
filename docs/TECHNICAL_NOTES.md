@@ -20,6 +20,35 @@ new chat. Start a new chat with: *"Read docs/TECHNICAL_NOTES.md and continue"*.
 
 ## Status (25 Dec 2026)
 
+**25 Dec: "The watch doesn't answer" (in version 2.0).** An app update cut the link, and the watch came back only two hours and two watch restarts later. The link code hadn't changed in that update; the install itself was the trigger.
+- **The watch calls rarely and briefly.** A PC right next to it (-45 dBm) received it only once after each restart, the second time a single packet. Neither call reached the phone, although its background request was armed. Why the watch calls so little is not known; another device taking the link each time was not ruled out.
+- **The background request made the link** (`connectGatt(autoConnect = true)`), five minutes after the last restart. The PC missed that call, so silence on a PC doesn't prove that the watch is silent.
+- New next to the request: `WatchBleClient.listen()`, a scan for only this watch while the app waits ("Heard the watch" in the log). It has not caught the watch yet, so its use is unproven.
+- `WatchBleClient.missing` is true from the first search without an answer until the next link. My Watch then shows a card with what to do at the watch, and keeps searching while the page is open.
+- **Every install cuts the link,** and the watch may not come back by itself. Collect changes, install once, and check afterwards that the link is back. If not: restart the watch (no factory reset) and wait at least five minutes. The phone's side shows in `dumpsys bluetooth_manager` (`le_connectability_state` must be ARMED, with the watch in the accept list).
+**25 Dec: biomarkers (version 2.0).** Modelled on WHOOP and Oura (one page for all markers, blood tests next to the wearable) and HRV4Training (a one-minute morning check). HEALTH_PLAN 3.2, 3.4, 5.1, 5.2 and part of 3.3.
+- **Biomarkers page** (`MarkersPage`, `Markers.of`): every value with what is usual for the user and a general limit on top, because a usual pulse of 105 or 4 hours of sleep is not "in range". Also up to three things worth measuring next. `Tool.MARKERS`; the old Vitals page still opens from it.
+- **Morning check** (`phone/ChestSensor.kt`, `insights/ChestPulse.kt`, `CheckPage`): the phone lies on the breastbone for 62 s, the accelerometer runs at 200 Hz (no permission). 6 to 40 Hz band, energy envelope, the beat period, a chain of beats by dynamic programming,
+  then three rounds against the average beat for times finer than a sample. RMSSD, pulse and breathing (slow tilt of the phone). It refuses recordings that are short, moved, have no clear beat, or more than 10 % unclear beats. Only results are stored, never the recording.
+  - **Why not the camera:** on the test phone Android reports only the front camera and no flash.
+  - **Tested against real ECG** (PhysioNet CEBS, 20 people, 47 windows of 62 s, with sensor noise added): RMSSD about 1 ms off (median), worst 4.8 ms with little noise and 8.7 with more; pulse within 0.35 bpm; 4 to 17 of 47 refused, depending on the noise. That is a laboratory sensor, not a phone.
+    The test phone's sensor: 216 samples a second, noise at most about 3 mg.
+  - **Not tested:** a measurement on a real chest with the phone, and breathing from the tilt (only the counting was checked, on a breathing belt: mostly within 1 a minute, worst 4). An irregular heartbeat or a pacemaker doesn't work.
+  - Only the first check between 3:00 and 12:00 counts for a day. State: 7-day average against the usual range (`HrvState`; the factor 0.75 is our own choice). From 7 mornings on it is a part of readiness (weight 15). Faster breathing is a second sign for the body signs.
+- **Cuff** (`CuffPage`, `CuffState`): European home limits (135/85 high, 120/70 elevated), the first day is dropped, 12 readings for a sure answer. Against the watch within 30 minutes; the watch's pressure joins the vitals only when 8 pairs fit (average within 5, spread within 8).
+- **Walk test** (`WalkTestPage`, `WalkTest`): one mile, Kline's formula; replaces the VO₂max estimate for 90 days.
+- **Blood tests** (`LabsPage`, `Labs`): 15 tests, two units each where both are common, and the range of the user's own laboratory. Ids are stored: never rename. Stored in the first unit.
+- **New from the watch's own data:** heart rate drop at night (`dip`), beats lost in 2 minutes after a brisk walk (`walkDrop`), heart rate per 1,000 steps (`perStep`). All are trends and in the report.
+- `LogKind`s `HRV`, `CUFF`, `TEST`, `LAB`. Morning checks are merged into the days from the logs at every build, so deleting one takes it out of the history too.
+- **Debug:** broadcast `DEBUG_WRITE --ez chest true` records the motion sensor for 10 s and logs its rate and noise.
+- 192 unit tests. Looked at on the phone in light and dark, with made-up entries that were deleted again. The walk test itself and the PDF with the new lines were not tried.
+
+**25 Dec: new front page for the Face Gallery (version 1.9.9).** `ui/WatchFaceScreen.kt`, modelled on how Apple's Watch app, Fitbit, Samsung and Facer arrange theirs: rows by group with "See all", a row of installed faces, browsing by style.
+- **Front page:** the face installed last (the watch doesn't report which one it shows, so the card says "Last installed"), the link state, colours, New, Recently installed, Favorites and one row per style. Style rows leave out designs that another row has.
+- **Lists:** group chips and colours work together. Designs with several colours take one tile ("5 colours"); New, Recently installed, Favorites, a colour or a search show every face.
+- **Colours** are read from the preview pictures at every app start (`face/FaceColour.kt`), so imported faces have them too. The search knows them as well.
+- **Fixed:** "Same design, other colours" went by the first word only, so Red Hand and Red Moon, or all the Volt faces, counted as one design. A new face whose first word is taken by another design belongs in `SHARED_WORDS` or `DESIGNS` (`face/FaceLists.kt`).
+
 **25 Dec: 31 faces after the user's seventh set of photos (version 1.9.8).** `tools/face/designs17.py` (15) and `designs18.py` (16): Week Strip, Twelve Rays, Bar Field, Side Rings, Green Slider, Red Column, Pie Clock, Red Hand, Thin Red, Blue Arrow, Orange Minute, Word Stack, Word List, Night Scale, Two Routes, Blue Crescent, Night Arc, Yellow Needle, Split Line, Dot Rows, Red Moon, Violet Ring, Triple Stripe, Red Outline, Subdial Snow, Subdial Jet, Subdial Steel, Go Green, Go Orange, Petal Rose, Petal Silver.
 - **A digit needn't look like one:** a field draws picture n for the digit n. Pies (Pie Clock), bars (Bar Field), dots (Dot Rows) and number words (Word Stack, Word List) are exact and live this way.
 - **Digits below each other** (`stacked` in designs17.py: Red Column, Word Stack, Word List): the field is drawn twice, side by side as always, and a black patch hides the digit that is not wanted. The column needs its own width free on both sides.

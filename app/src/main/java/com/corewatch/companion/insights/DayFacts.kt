@@ -68,7 +68,19 @@ data class DayFacts(
     val briskMin: Int = 0,
     /** Heart rate at the usual walking pace, from the longest walk. */
     val walkHr: Int? = null,
+    /** Average heart rate of the whole day, every minute counting the same. [hrAvg] gives workouts too much weight. */
+    val hrMean: Double? = null,
+    /** How much lower the heart rate was in this night than awake on the day before, in percent. */
+    val dip: Double? = null,
+    /** How many beats the heart slowed down in the two minutes after brisk walking stopped. */
+    val walkDrop: Int? = null,
+    /** From the morning check with the phone on the chest: variability in ms, and breaths a minute. */
+    val hrv: Double? = null,
+    val breaths: Double? = null,
 ) {
+    /** Average heart rate for every 1,000 steps, for days with the watch on most of the time. */
+    val perStep: Double? get() = hrMean?.let { h -> sureSteps?.takeIf { it >= 1000 }?.let { h / it * 1000 } }
+
     /** Heart rate at night, for days whose night can be trusted. */
     val nightRate: Double? get() = (night ?: nightHr?.toDouble())?.takeIf { (nightWorn ?: 100) >= Wear.ENOUGH }
 
@@ -118,6 +130,8 @@ class DayFactsBuilder {
 
         val dates = (hr.keys + steps.keys + kcal.keys + dist.keys + o2.keys + bp.keys + ex.keys + sleep.keys + today).sorted()
         val rests = ArrayList<Int>()
+        val awake = HashMap<LocalDate, Double>()
+        fun mean(l: List<HrSpan>, atLeast: Double) = l.sumOf { it.minutes }.takeIf { it >= atLeast }?.let { m -> l.sumOf { it.bpm * it.minutes } / m }
         return dates.map { d ->
             val samples = hr[d].orEmpty().map { it.time to it.value }
             val resting = rest[d]?.lastOrNull()?.value?.roundToInt() ?: HeartMath.resting(samples)
@@ -127,7 +141,10 @@ class DayFactsBuilder {
             val nights = sleep[d].orEmpty()
             // A short piece is no night: the watch also reports the first half hour while the user is still asleep.
             val night = nights.filter(SleepAnalysis::isNight).maxByOrNull { it.value }
-            val spans = HeartMath.spans(samples).filterNot { s -> asleep(nights, s.time) }
+            val whole = HeartMath.spans(samples)
+            val spans = whole.filterNot { s -> asleep(nights, s.time) }
+            // The night that begins today is stored under tomorrow, and it isn't awake either.
+            mean(sleep[d.plusDays(1)].orEmpty().let { next -> spans.filterNot { asleep(next, it.time) } }, 300.0)?.let { awake[d] = it }
             val workouts = ex[d].orEmpty().filter { it.workout != null }
             val stepList = steps[d].orEmpty()
             // A night that began before midnight has samples in the day before too.
@@ -183,6 +200,9 @@ class DayFactsBuilder {
                 walkMin = dayWalks.sumOf { it.minutes },
                 briskMin = dayWalks.sumOf { it.brisk },
                 walkHr = dayWalks.filter { it.pulse != null }.maxByOrNull { it.minutes }?.pulse,
+                hrMean = mean(whole, 600.0)?.let { (it * 10).roundToInt() / 10.0 },
+                dip = awake[d.minusDays(1)]?.let { a -> inNight.takeIf { it.size >= 5 }?.average()?.let { n -> ((1 - n / a) * 1000).roundToInt() / 10.0 } },
+                walkDrop = dayWalks.lastOrNull { it.drop != null }?.drop,
             )
         }.also { burns = burned }
     }
