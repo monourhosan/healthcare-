@@ -71,6 +71,10 @@ new chat. Start a new chat with: *"Read docs/TECHNICAL_NOTES.md and continue"*.
 - **Colours** are read from the preview pictures at every app start (`face/FaceColour.kt`), so imported faces have them too. The search knows them as well.
 - **Fixed:** "Same design, other colours" went by the first word only, so Red Hand and Red Moon, or all the Volt faces, counted as one design. A new face whose first word is taken by another design belongs in `SHARED_WORDS` or `DESIGNS` (`face/FaceLists.kt`).
 
+**28 Dec: 30 variants of Volt Tall and Activity Arcs (version 2.2).** `tools/face/designs20.py`: Volt Flip, Volt Four, Volt Line, Volt Fade, Volt Vital, Arcs Core, Arcs Rise, Arcs Corner, Arcs Slim, Arcs Side, three colours each.
+- Outer arc: battery. Inner arc: the week, Sunday to Saturday. Middle arc: always full. Two live arcs fit inside each other only if the inner one's square box ends before the outer arc begins (`arcs` asserts it).
+- Still `BUNDLE_VERSION` 25, because no phone has had 25 yet. All 30 pass `check_ui.py`. Not yet looked at on the watch.
+
 **28 Dec: 30 faces in the manner of the favourites (version 2.2).** `tools/face/designs19.py`: six new layouts in three colours each (Fade, Horizon, Slant, Slender, Cockpit, Halo) and three new colours each for Red Outline (Tall Outline), Volt Tall, Green Bokeh (Bokeh) and Activity Arcs (Arcs). All drawn here; public galleries only gave ideas.
 - The four older drawing functions take colours now; without them they draw the same picture as before (compared).
 - `hollow` (designs14.py) gives an outline that is closed at the open ends of a digit too. Red Outline itself was left as it is.

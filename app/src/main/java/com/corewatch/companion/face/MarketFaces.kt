@@ -107,6 +107,12 @@ class MarketFaces(private val context: Context) {
 
         /** The newest faces, in the order the gallery shows them. */
         private val NEW_FACES = listOf(
+            "Volt Flip Lime", "Volt Flip Coral", "Volt Flip Sky", "Volt Four Lime", "Volt Four Violet",
+            "Volt Four Red", "Volt Line Lime", "Volt Line Aqua", "Volt Line Pink", "Volt Fade Sunset",
+            "Volt Fade Aurora", "Volt Fade Forest", "Volt Vital Lime", "Volt Vital Orange", "Volt Vital Mint",
+            "Arcs Core Classic", "Arcs Core Ocean", "Arcs Core Neon", "Arcs Rise Classic", "Arcs Rise Sunset",
+            "Arcs Rise Forest", "Arcs Corner Classic", "Arcs Corner Candy", "Arcs Corner Ice", "Arcs Slim Classic",
+            "Arcs Slim Lime", "Arcs Slim Rose", "Arcs Side Classic", "Arcs Side Aqua", "Arcs Side Gold",
             "Fade Sunset", "Fade Aurora", "Fade Ice", "Horizon Lime", "Horizon Red",
             "Horizon Sky", "Slant Lime", "Slant Orange", "Slant Aqua", "Slender Rose",
             "Slender Gold", "Slender Mint", "Cockpit Red", "Cockpit Lime", "Cockpit Teal",

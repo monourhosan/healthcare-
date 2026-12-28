@@ -381,17 +381,11 @@ def pill():
 
 # ================================================================ photo 5: the tall hour
 
-def tall(GREEN=(212, 255, 62), MARK=(255, 110, 30)):
-    STONE, SILVER_ = (76, 78, 74), (166, 162, 165)
-    c = Canvas(BK)
-    for x in (216, 224):
-        c.poly([(x + 2.4, 45), (x + 7.4, 45), (x + 5, 56), (x, 56)], MARK)
-    c.d.text((131 * S, 268 * S), '%', font=R(10 * S, 500), fill=SILVER_, anchor='lm')
-    bg, els = c.done(), []
-    big = drawn(tall_paths(31.5, 230.5, 15.5, hook=.9), 54, 248, 31.5, 230.5, 15.5)
-    e = place(bg, els, HOUR, 16, 135, big, WHITE, LEFT)
-    e.glyphs.images[0].paste(Image.new('RGB', big[0].size, STONE), (0, 0), big[0])      # like the photo's leading zero
-    # the weekday stands upright in a cut of the first digit
+SILVER = (166, 162, 165)
+
+
+def upright_week(els, x, y, col=(128, 130, 126)):
+    """The weekday stands upright in a cut of a tall digit's right stem."""
     ims = []
     for names, f in ((WEEK_CN, F('msyhbd.ttc', 13 * 4)), (WEEK_EN, R(15 * 4, 700, 95))):
         for n in names:
@@ -399,19 +393,40 @@ def tall(GREEN=(212, 255, 62), MARK=(255, 110, 30)):
             ImageDraw.Draw(m).text((22 * 4, 8.5 * 4), n, font=f, fill=255, anchor='mm')
             m = m.rotate(90, expand=True).resize((17, 44), Image.LANCZOS)
             im = Image.new('RGB', (17, 44), BK)
-            im.paste(Image.new('RGB', im.size, (128, 130, 126)), (0, 0), m)
+            im.paste(Image.new('RGB', im.size, col), (0, 0), m)
             ims.append(im)
-    els.append(by_value(WEEKDAY, 50, 184, Glyphs(ims)))
-    place(bg, els, SECOND, 126, 58, drawn(tall_paths(23, 80, 10), 44, 92, 23, 80, 10), SILVER_, LEFT)
-    place(bg, els, MINUTE, 126, 185, drawn(tall_paths(28.5, 134, 13.7), 49, 148, 28.5, 134, 13.7), GREEN, LEFT)
+    els.append(by_value(WEEKDAY, x, y, Glyphs(ims)))
 
+
+def foot_sign(c):
+    c.d.text((131 * S, 268 * S), '%', font=R(10 * S, 500), fill=SILVER, anchor='lm')
+
+
+def battery_foot(bg, els):
+    """Small battery and its value in the middle of the bottom edge (foot_sign draws the % before)."""
     def cell(c, v):
         c.rect((92, 263.5, 105, 272.5), None, r=2, outline=(130, 130, 130), width=1)
         c.rect((106, 266, 107.3, 270), (130, 130, 130))
         if v:
-            c.rect((94, 265.5, 94 + 9 * v, 270.5), SILVER_)
+            c.rect((94, 265.5, 94 + 9 * v, 270.5), SILVER)
     levels(bg, els, (90, 262, 109, 275), cell)
-    live(bg, els, BATT_PCT, 130, 268, R(10, 500), SILVER_, RIGHT)
+    live(bg, els, BATT_PCT, 130, 268, R(10, 500), SILVER, RIGHT)
+
+
+def tall(GREEN=(212, 255, 62), MARK=(255, 110, 30)):
+    STONE, SILVER_ = (76, 78, 74), (166, 162, 165)
+    c = Canvas(BK)
+    for x in (216, 224):
+        c.poly([(x + 2.4, 45), (x + 7.4, 45), (x + 5, 56), (x, 56)], MARK)
+    foot_sign(c)
+    bg, els = c.done(), []
+    big = drawn(tall_paths(31.5, 230.5, 15.5, hook=.9), 54, 248, 31.5, 230.5, 15.5)
+    e = place(bg, els, HOUR, 16, 135, big, WHITE, LEFT)
+    e.glyphs.images[0].paste(Image.new('RGB', big[0].size, STONE), (0, 0), big[0])      # like the photo's leading zero
+    upright_week(els, 50, 184)
+    place(bg, els, SECOND, 126, 58, drawn(tall_paths(23, 80, 10), 44, 92, 23, 80, 10), SILVER_, LEFT)
+    place(bg, els, MINUTE, 126, 185, drawn(tall_paths(28.5, 134, 13.7), 49, 148, 28.5, 134, 13.7), GREEN, LEFT)
+    battery_foot(bg, els)
     return bg, els
 
 
