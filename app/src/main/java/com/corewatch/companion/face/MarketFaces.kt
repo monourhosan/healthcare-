@@ -100,13 +100,21 @@ class MarketFaces(private val context: Context) {
     companion object {
         private const val UI = 2560
         /** Raise by 1 whenever anything in assets/faces/ changes. */
-        private const val BUNDLE_VERSION = 25
+        private const val BUNDLE_VERSION = 26
 
         /** The [BUNDLE_VERSION] that brought [NEW_FACES]. It stays when a later version only rebuilds faces. */
-        private const val NEW_SINCE = 25
+        private const val NEW_SINCE = 26
 
         /** The newest faces, in the order the gallery shows them. */
         private val NEW_FACES = listOf(
+            "Outline Swap Red", "Outline Swap Lime", "Outline Swap Sky", "Outline Stack Red", "Outline Stack Gold", "Outline Stack Mint",
+            "Lean Rail Lime", "Lean Rail Orange", "Lean Rail Pink", "Lean Rush Lime", "Lean Rush Red", "Lean Rush Blue",
+            "Disc Core Yellow", "Disc Core Orange", "Disc Core Mint", "Disc Pair Yellow", "Disc Pair Coral", "Disc Pair Aqua",
+            "Duo Card Lime", "Duo Card Coral", "Duo Card Sky", "Duo Side Lime", "Duo Side Violet", "Duo Side Gold",
+            "Gauge Bold Silver", "Gauge Bold Gold", "Gauge Bold Ice", "Track Bold Silver", "Track Bold Lime", "Track Bold Aqua",
+            "Thin Flip Rose", "Thin Flip Gold", "Thin Flip Ice", "Thin Stack Rose", "Thin Stack Lilac", "Thin Stack Mint",
+            "Bokeh Wide Green", "Bokeh Wide Violet", "Bokeh Wide Fire", "Bokeh Line Green", "Bokeh Line Aqua", "Bokeh Line Rose",
+            "Compass Low Orange", "Compass Low Teal", "Compass Low Red", "Compass Full Orange", "Compass Full Teal", "Compass Full Lime",
             "Volt Flip Lime", "Volt Flip Coral", "Volt Flip Sky", "Volt Four Lime", "Volt Four Violet",
             "Volt Four Red", "Volt Line Lime", "Volt Line Aqua", "Volt Line Pink", "Volt Fade Sunset",
             "Volt Fade Aurora", "Volt Fade Forest", "Volt Vital Lime", "Volt Vital Orange", "Volt Vital Mint",
