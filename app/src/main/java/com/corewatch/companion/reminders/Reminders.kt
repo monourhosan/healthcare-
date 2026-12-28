@@ -38,23 +38,37 @@ class Reminders(private val context: Context, private val prefs: AppPrefs) {
 
     /**
      * New readings are in. [report] works out the sleep report, and is only called when there is a night to show. The day's
-     * only health notice is part of this one: with [signs] worth telling, they take the place of the sleep summary.
+     * only health notice is part of this one: with [signs] worth telling, they take the place of the sleep summary. A night
+     * that went on after it was shown is put right without a sound. [steps] gives the steps since a time.
      */
-    fun onSynced(nights: List<Reading>, signs: BodySigns?, resting: Boolean, report: (Reading) -> SleepReport?) {
+    fun onSynced(nights: List<Reading>, steps: (Long) -> Int, signs: BodySigns?, resting: Boolean, report: (Reading) -> SleepReport?) {
         val tell = ReminderRules.tellSigns(signs?.level, resting, prefs.remindSigns, prefs.remindMinor)
         if (!prefs.remindMorning && !tell) return
-        val night = ReminderRules.nightToShow(nights, prefs.lastNightShown, System.currentTimeMillis()) ?: return
+        val now = System.currentTimeMillis()
+        val fresh = ReminderRules.nightToShow(nights, prefs.lastNightShown, now, steps)
+        val night = fresh ?: ReminderRules.nightThatGrew(nights, prefs.lastNightShown, prefs.lastNightMin, now, steps) ?: return
         val r = report(night) ?: return
         prefs.lastNightShown = night.id
-        if (tell) showSigns(signs!!, r) else showMorning(r)
+        prefs.lastNightMin = (night.value * 60).toInt()
+        if (tell) showSigns(signs!!, r, quiet = fresh == null) else showMorning(r, quiet = fresh == null)
     }
 
-    fun showSigns(s: BodySigns, r: SleepReport?) = show(
+    fun showSigns(s: BodySigns, r: SleepReport?, quiet: Boolean = false) = show(
         ID_MORNING, IslandKind.HEART, "${s.level?.word ?: "Body signs"} this morning",
         s.reasons.joinToString(". ") { it.trimEnd('.') } + ". Take it easy and see how you feel. Often it is a late meal, alcohol, stress or a hard workout, and not an illness." +
             (r?.let { " You slept ${SleepAnalysis.hm(it.asleepMin)}, sleep score ${it.score}." } ?: ""),
-        page = PAGE_SIGNS, short = "Signs", lockedTitle = "Good morning",
+        page = PAGE_SIGNS, short = "Signs", lockedTitle = "Good morning", quiet = quiet,
     )
+
+    private class Tonight(val bed: Int, val wake: Int) { val sleepMin get() = Math.floorMod(wake - bed, 1440) }
+    private val tonight get() = prefs.tonight.let { Tonight(it.first, it.second) }
+
+    /** The sleep plan was worked out again. The reminders go by the same times that the app shows. */
+    fun onPlan(bed: Int, wake: Int) {
+        if (prefs.tonight == bed to wake) return
+        prefs.tonight = bed to wake
+        scheduleBedtime()
+    }
 
     /** Sets, moves or removes the alarm for the bedtime reminder. Safe to call at any time. */
     fun scheduleBedtime() {
@@ -67,7 +81,7 @@ class Reminders(private val context: Context, private val prefs: AppPrefs) {
         alarms.cancel(onTime)
         alarms.cancel(whileAsleep)
         if (!prefs.remindBedtime) return
-        val at = ReminderRules.next(ZonedDateTime.now(), ReminderRules.remindAt(prefs.wakeMinute, prefs.sleepGoalMin)).toInstant().toEpochMilli()
+        val at = ReminderRules.next(ZonedDateTime.now(), ReminderRules.remindAt(tonight.wake, tonight.sleepMin)).toInstant().toEpochMilli()
         // Being exact would need a special permission. The first alarm comes within 10 minutes, but not while the phone
         // is in deep sleep; the second one also comes then, but Android may take up to an hour. The one that fires
         // first sets both again for the next day.
@@ -80,24 +94,24 @@ class Reminders(private val context: Context, private val prefs: AppPrefs) {
         "Charge the watch soon, so your steps and tonight's sleep are recorded without a gap.", page = null, short = "$percent%",
     )
 
-    fun showMorning(r: SleepReport) = show(
+    fun showMorning(r: SleepReport, quiet: Boolean = false) = show(
         ID_MORNING, IslandKind.SLEEP, "You slept ${SleepAnalysis.hm(r.asleepMin)}",
         "Sleep score ${r.score}. ${r.title}, from ${SleepAnalysis.clock(r.start)} to ${SleepAnalysis.clock(r.end)}. " +
             "Tip: ${r.improve.first()}",
-        page = PAGE_SLEEP_REPORT, short = SleepAnalysis.hm(r.asleepMin),
+        page = PAGE_SLEEP_REPORT, short = SleepAnalysis.hm(r.asleepMin), quiet = quiet,
     )
 
     /** It is evening, and the watch would run empty before the morning. */
     fun chargeNow(now: ZonedDateTime = ZonedDateTime.now()): Boolean = prefs.lastBattery >= 0 && ReminderRules.chargeNow(
-        prefs.lastBattery, ReminderRules.drain(prefs.batteryMark, prefs.lastBattery, now.toInstant().toEpochMilli()), now, prefs.wakeMinute, prefs.sleepGoalMin,
+        prefs.lastBattery, ReminderRules.drain(prefs.batteryMark, prefs.lastBattery, now.toInstant().toEpochMilli()), now, tonight.wake, tonight.sleepMin,
     )
 
     fun showBedtime() {
-        val sleepBy = SleepAnalysis.clockOfMinutes(ReminderRules.sleepBy(prefs.wakeMinute, prefs.sleepGoalMin))
+        val t = tonight
         val low = chargeNow()
         show(
             ID_BEDTIME, IslandKind.BEDTIME, "Time to wind down",
-            "Be asleep by $sleepBy to get ${SleepAnalysis.hm(prefs.sleepGoalMin)} before you get up at ${SleepAnalysis.clockOfMinutes(prefs.wakeMinute)}." +
+            "Be asleep by ${SleepAnalysis.clockOfMinutes(t.bed)} to get ${SleepAnalysis.hm(t.sleepMin)} before you get up at ${SleepAnalysis.clockOfMinutes(t.wake)}." +
                 if (low) " The watch is at ${prefs.lastBattery}% and won't last the night: charge it for about 30 minutes first." else "",
             page = null,
         )
@@ -107,7 +121,7 @@ class Reminders(private val context: Context, private val prefs: AppPrefs) {
 
     private val island get() = (context.applicationContext as CoreWatchApp).hub.island
 
-    private fun show(id: Int, kind: IslandKind, title: String, text: String, page: String?, short: String = kind.short, lockedTitle: String = title) {
+    private fun show(id: Int, kind: IslandKind, title: String, text: String, page: String?, short: String = kind.short, lockedTitle: String = title, quiet: Boolean = false) {
         if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
         }
@@ -120,8 +134,11 @@ class Reminders(private val context: Context, private val prefs: AppPrefs) {
         manager.notify(
             id,
             base().setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build(),
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
+                // In a group that only its (missing) summary may sound for, a notification comes without a sound.
+                .apply { if (quiet) setGroup("quiet").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY) }.build(),
         )
+        if (quiet) return
         island.show(IslandMessage(id, kind, title, text, short = short, lockedTitle = lockedTitle) { manager.cancel(id); context.applicationContext.startActivity(Intent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
     }
 

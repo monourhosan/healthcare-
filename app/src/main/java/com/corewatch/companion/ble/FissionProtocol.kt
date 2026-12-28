@@ -695,25 +695,7 @@ class FissionProtocol(
                         }
                     }
                 }
-                samples.sortBy { it.first }
-                val zone = ZoneId.systemDefault()
-                // A sample stamped t covers the interval ending at t; the one stamped 00:00 still holds the
-                // previous day's total (the counter resets in the 00:10 sample), so it belongs to the day of t - 1.
-                fun day(t: Long) = java.time.Instant.ofEpochSecond(t - 1).atZone(zone).toLocalDate()
-                var prevT = -1L
-                var prevV = 0L
-                for ((t, v) in samples) {
-                    val sameDay = prevT >= 0 && day(t) == day(prevT)
-                    val delta = when {
-                        sameDay && v >= prevV -> v - prevV
-                        // First sample of a day counts from midnight, but only if it is near midnight.
-                        t - day(t).atStartOfDay(zone).toEpochSecond() <= interval * 2 -> v
-                        else -> -1L
-                    }
-                    if (delta > 0) readings += reading("sp", ReadingType.STEPS, t - interval, delta.toDouble(), end = t)
-                    prevT = t
-                    prevV = v
-                }
+                StepTotals.counts(samples, interval, ZoneId.systemDefault()).forEach { readings += reading("sp", ReadingType.STEPS, it.from, it.steps.toDouble(), end = it.to) }
             }
             CMD_SPO2_RECORD or 0x8000 -> { logPace("Blood oxygen", c); forBlocks(c, 136) { o ->
                 val t0 = le(c, o, 4)

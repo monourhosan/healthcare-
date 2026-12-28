@@ -71,10 +71,13 @@ import com.corewatch.companion.data.Logs
 import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.data.toDay
 import com.corewatch.companion.insights.Baseline
+import com.corewatch.companion.insights.CheckStep
+import com.corewatch.companion.insights.CheckValue
 import com.corewatch.companion.insights.ChestPulse
 import com.corewatch.companion.insights.ChestResult
 import com.corewatch.companion.insights.Checks
 import com.corewatch.companion.insights.CuffState
+import com.corewatch.companion.insights.FullCheck
 import com.corewatch.companion.insights.HeartMath
 import com.corewatch.companion.insights.Insights
 import com.corewatch.companion.insights.LabResult
@@ -197,6 +200,81 @@ internal fun MarkersPage(x: Insights, open: (String) -> Unit) {
     TextButton(onClick = { open("vitals") }) { Text("Today's vitals, and how often the watch measures") }
     TextButton(onClick = { open("report") }) { Text("Report for you or your doctor") }
     Dim("Values from the watch are compared with your own last four weeks, and with general limits. For sleep, BMI, waist, blood pressure and blood tests only the general limits count. The small lines show the last weeks, shaded: usual for you.")
+    NotMedical()
+}
+
+// ---------------------------------------------------------------- everything the watch knows
+
+@Composable
+private fun ValueRows(rows: List<CheckValue>, times: Times, now: Long, open: (String) -> Unit) = rows.forEachIndexed { i, v ->
+    if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(Modifier.fillMaxWidth().clickable { open(v.page) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(v.name, fontSize = 15.sp)
+            Text(v.value, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            v.time?.let { t ->
+                Row {
+                    if (v.fresh) { Box(Modifier.padding(top = 7.dp).size(8.dp).background(GoodGreen, CircleShape)); Spacer(Modifier.width(6.dp)) }
+                    Dim(if (v.fresh) "New, ${times.at(t, now)}" else times.at(t, now))
+                }
+            }
+            v.note?.let { Dim(it) }
+        }
+        Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun FullCheckPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) {
+    val run by vm.hub.fullCheck.collectAsStateWithLifecycle()
+    val data by vm.repo.data.collectAsStateWithLifecycle()
+    val worn by vm.worn.collectAsStateWithLifecycle()
+    val times = rememberTimes()
+    val clock = rememberNow()
+    // A value can be newer than the clock, which moves on once a minute.
+    val now = maxOf(clock, x.now, run?.start ?: 0L)
+    val spots = remember(data, x, run?.start, now) { FullCheck.now(data, x.stressToday, run?.start, now) }
+    val day = remember(data, x, now) { FullCheck.day(data, x.today, x.burn?.soFar, now) }
+    val marks = remember(x) { FullCheck.fromWatch(x.markers) }
+    val r = run
+    SectionCard {
+        val fresh = r?.let { FullCheck.fresh(data, it.start) } ?: 0
+        BigValue("${(spots.map { it.name } + day.map { it.name } + marks.map { it.name }).distinct().size}", "values from the watch", MaterialTheme.colorScheme.onSurface)
+        when (r?.step) {
+            null -> Text("One tap reads everything the watch has stored. Then the app waits for its next measurement of heart rate, oxygen and blood pressure.")
+            CheckStep.LINKING -> Text("Looking for the watch…")
+            CheckStep.READING -> Text("Reading the watch…")
+            CheckStep.MEASURING -> {
+                Text("Everything stored has been read. New so far: $fresh of 3. The watch measures every 10 minutes; the app looks again at ${times.clock(r.next)}.")
+                if (worn == false) Text("The watch doesn't seem to be on your wrist. Put it on snugly.", color = ink(PoorRed))
+                else Dim("Sit still, with the watch snug and your arm on a table. You can leave this page, the app goes on.")
+            }
+            CheckStep.DONE -> Text("Done. Heart rate, oxygen and blood pressure were measured after you tapped.")
+            CheckStep.PARTLY -> Text("Everything stored has been read, but only $fresh of 3 new measurements came. The watch leaves one out when the arm moves or the watch sits loosely.")
+            CheckStep.NOT_WORN -> Text("Everything stored has been read. Nothing new was measured, because the watch doesn't seem to be on your wrist.")
+            CheckStep.BLUETOOTH_OFF -> Text("Bluetooth is off. Switch it on and try again. Below is what the app already has.", color = ink(PoorRed))
+            CheckStep.NO_WATCH -> Text("Choose your watch first: My Watch > General > Scan nearby.", color = ink(PoorRed))
+            CheckStep.NO_ANSWER -> Text("The watch didn't answer. Tap it to wake it, keep it near the phone and try again. Below is what the app already has.", color = ink(PoorRed))
+        }
+        if (r?.step?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else Button(onClick = { vm.hub.startFullCheck() }, Modifier.fillMaxWidth()) { Text(if (r == null) "Collect all biomarkers" else "Collect again") }
+    }
+    if (spots.isNotEmpty()) SectionCard { Title("Latest measurements"); ValueRows(spots, times, now, open) }
+    SectionCard { Title("Last night and today"); ValueRows(day, times, now, open) }
+    if (marks.isNotEmpty()) SectionCard {
+        Title("Compared with what is usual")
+        marks.forEachIndexed { i, m -> if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant); MarkerRow(m, open) }
+    }
+    if (x.markers.gaps.isNotEmpty()) SectionCard {
+        Title("What the watch can't measure")
+        x.markers.gaps.forEach { g ->
+            Row(Modifier.fillMaxWidth().clickable { open(g.page) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(g.title, fontWeight = FontWeight.SemiBold); Dim(g.text) }
+                Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    Dim("The phone can't make this watch measure at once, it has no command for that. So the newest values come from its own rhythm of 10 minutes.")
     NotMedical()
 }
 
@@ -463,15 +541,23 @@ internal fun WalkTestPage(vm: AppViewModel, x: Insights, open: (String) -> Unit)
     SectionCard {
         Title("One mile, as fast as you can walk")
         if (start == 0L) {
-            Text("1. Find a flat way of ${WalkTest.METERS} metres: four laps of a 400 m track plus 9 m, or measure it on a map.")
+            Text("1. Find a flat way of ${WalkTest.METERS} metres: four laps of a 400 m track plus 9 m. With the phone's GPS any flat way will do: the app then tells you when the mile is over.")
             Text("2. Warm up for five minutes. Start an outdoor walk on the watch, so it measures your heart every minute.")
             Text("3. Tap Start, walk as fast as you can without running, and tap Done at the end.")
             if (x.restMode.on) Text("You are in rest mode. Do the test when you are well again.")
-            else Button(onClick = { start = System.currentTimeMillis() }, Modifier.fillMaxWidth()) { Text("Start") }
+            else Button(onClick = { start = System.currentTimeMillis(); vm.hub.routes.tellAfter(WalkTest.METERS.toDouble(), "One mile. Well done. Look at the heart rate on your watch now.") }, Modifier.fillMaxWidth()) { Text("Start") }
             TextButton(onClick = { typing = 0L }) { Text("I have done it: type in the numbers") }
         } else {
             val now = rememberNow()
             val s = ((now - start) / 1000).coerceAtLeast(0)
+            val live by vm.hub.routes.live.collectAsStateWithLifecycle()
+            live?.takeIf { it.lastFix != null }?.let { r ->
+                // Also right when the phone was locked in between: the time comes from the route, not from this screen.
+                val line = remember(r.points.size) { com.corewatch.companion.insights.RouteLine(r.points) }
+                val left = WalkTest.METERS - (line.metres - line.metresAt(start))
+                LaunchedEffect(left <= 0) { if (left <= 0 && typing == null) line.timeAfter(start, WalkTest.METERS.toDouble())?.let { typing = it - start } }
+                Text(if (left > 0) "%,d metres to go".format(left.roundToInt()) else "You have done the mile.", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            }
             Text("%d:%02d".format(s / 60, s % 60), Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 56.sp, fontWeight = FontWeight.Bold)
             Text("At the end, look at the heart rate on your watch right away.")
             Button(onClick = { typing = System.currentTimeMillis() - start }, Modifier.fillMaxWidth()) { Text("Done") }

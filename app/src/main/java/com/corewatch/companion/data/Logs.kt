@@ -65,6 +65,14 @@ enum class LogKind {
     TEST,
     /** A blood test. text = the test's id (see insights.Labs), value in the first unit of that test, extra = "unit;from;to" */
     LAB,
+    /** How tired or awake the user felt. value = 1 (very tired) … 5 (wide awake), extra = the energy the app had expected, 0 … 100 */
+    FEELING,
+    /** Where a walk went, from the phone's GPS. value = metres, value2 = minutes in motion, extra = its line (see insights.RouteCode) */
+    ROUTE,
+    /** A fair test on oneself, or the answer about one of its nights (see insights.Experiment) */
+    EXPERIMENT,
+    /** What was behind a stretch with a fast heart at rest (see insights.Moments). time = its start, value = beats above usual, value2 = minutes, text = the cause */
+    MOMENT,
 }
 
 data class LogEntry(
@@ -206,6 +214,18 @@ class LogRepository(context: Context, private val scope: CoroutineScope) {
         runCatching { db.putDays(changed.associate { it.day to json.encodeToString(it) }) }
             .onSuccess { changed.forEach { savedDays[it.day] = it } }
             .onFailure { Log.e(TAG, "Couldn't save the day results", it) }
+    }
+
+    /** Adds entries and day results from a backup; what is already here stays as it is. Returns how many entries were missing. */
+    suspend fun addMissing(items: List<LogEntry>, days: List<DayFacts>): Int = onWorker {
+        val fresh = items.filter { it.id !in byId }.distinctBy { it.id }
+        db.put(fresh)
+        fresh.forEach { byId[it.id] = it }
+        val old = days.filter { it.day !in savedDays }
+        db.putDays(old.associate { it.day to json.encodeToString(it) })
+        old.forEach { savedDays[it.day] = it }
+        publish()
+        fresh.size
     }
 
     private fun publish() { _data.value = Logs(byId.values.sortedBy { it.time }) }

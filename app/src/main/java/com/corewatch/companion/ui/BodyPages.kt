@@ -1,5 +1,17 @@
 package com.corewatch.companion.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Icon
+import com.corewatch.companion.insights.LongView
+import com.corewatch.companion.insights.Moment
+import com.corewatch.companion.insights.Moments
+import androidx.compose.material.icons.automirrored.filled.TrendingFlat
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +48,11 @@ import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.insights.Baseline
 import com.corewatch.companion.insights.DayFacts
 import com.corewatch.companion.insights.DayFactsBuilder
+import com.corewatch.companion.data.LogEntry
+import com.corewatch.companion.data.LogKind
 import com.corewatch.companion.insights.Energy
+import com.corewatch.companion.insights.EnergyCheck
+import com.corewatch.companion.insights.WeekTarget
 import com.corewatch.companion.insights.HeartMath
 import com.corewatch.companion.insights.Insights
 import com.corewatch.companion.insights.Part
@@ -127,7 +143,19 @@ internal fun LoadPage(x: Insights) {
         SummaryRow("Recovery time left", if (t.recoveryHours == 0) "none" else "${t.recoveryHours} h")
     }
     SectionCard {
-        BarRow("Active minutes, last 7 days", "${t.activeMinWeek} of 150", t.activeMinWeek / 150f, ActivityOrange, "The WHO advises 150 a week. A vigorous minute counts double.")
+        val w = x.week
+        BarRow("Active minutes, last 7 days", "${w.done} of ${w.goal}", w.done / w.goal.toFloat(), ActivityOrange)
+        Text(
+            when {
+                x.restMode.on -> "Your goal waits until rest mode is over."
+                w.done >= WeekTarget.TOP -> "That is more than the 150 to 300 minutes a week that the WHO advises. Keep it up as long as it feels good."
+                w.done >= WeekTarget.ADVISED -> "You are in the range that the WHO advises, 150 to 300 a week."
+                w.missing == 0 -> "Goal reached. It grows with you until 150, the amount that the WHO advises."
+                w.goal < WeekTarget.ADVISED -> "${w.missing} more to go. Your goal is a little more than your usual week of ${w.usual}, and grows with you until 150."
+                else -> "${w.missing} more to go. The WHO advises 150 to 300 a week."
+            },
+        )
+        Dim("A minute counts when your heart works clearly harder than at rest. A vigorous one counts double.")
     }
     SectionCard {
         Title("Heart-rate zones today")
@@ -154,6 +182,8 @@ internal fun MovePage(x: Insights, stepGoal: Int, onGoal: (Int) -> Unit) {
         SummaryRow("Distance", "%.2f km".format(x.today.meters / 1000.0))
         x.burn?.let { SummaryRow("Calories burned so far", "%,d kcal".format(it.soFar)) }
         SummaryRow("Active hours", "${x.today.activeHours} of 12")
+        x.today.stillMax?.let { SummaryRow("Longest time without steps", Scores.hm(it)) }
+        if ((x.today.stillMax ?: 0) >= 120) Dim("Two minutes on your feet every hour are enough to break up long sitting.")
     }
     if (x.hourlySteps.any { it > 0 }) SectionCard {
         Title("Hour by hour")
@@ -175,29 +205,68 @@ internal fun MovePage(x: Insights, stepGoal: Int, onGoal: (Int) -> Unit) {
 
 // ---------------------------------------------------------------- energy and stress
 
+/** Today's energy, dotted from now until bedtime. */
 @Composable
-internal fun EnergyPage(x: Insights) {
+internal fun EnergyChart(x: Insights, title: String, height: androidx.compose.ui.unit.Dp = 170.dp) {
     val times = rememberTimes()
-    val now = x.energy.lastOrNull()
     val start = x.midnight()
-    val axis = dayAxis(start)
+    val e = x.energy
+    TimeChart(
+        e.past.map { it.time to it.level }, EnergyBlue, start, maxOf(start + DayFactsBuilder.DAY_MS, e.ahead.lastOrNull()?.time ?: 0L), title,
+        { "${times.clock(it.first)}: ${it.second.roundToInt()}" + if (it.first > x.now) " expected" else "" }, dayAxis(start), lo = 0.0, hi = 100.0, shade = asleep(x), height = height, ahead = e.ahead.map { it.time to it.level },
+    )
+}
+
+/** "Highest around 3:30 PM, low from about 10:30 PM", or null while the day hasn't begun. */
+internal fun energyWords(x: Insights, times: Times): String? {
+    val high = x.energy.high ?: return null
+    // To the half hour: the model isn't more exact than that.
+    fun about(t: Long) = times.clock((t + 15 * 60_000L) / (30 * 60_000L) * (30 * 60_000L))
+    val low = x.energy.lowFrom?.let { ", low from about ${about(it)}" } ?: ""
+    return (if (high.time > x.now) "Highest around ${about(high.time)}" else "Its high was around ${about(high.time)}") + low + "."
+}
+
+@Composable
+internal fun EnergyPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) {
+    val times = rememberTimes()
+    val now = x.energy.now
     SectionCard {
         Text("Energy now", color = MaterialTheme.colorScheme.onSurfaceVariant)
         BigValue(now?.level?.roundToInt()?.toString() ?: "--", "of 100 · ${now?.let { Energy.word(it.level) } ?: ""}", MaterialTheme.colorScheme.onSurface)
-        SummaryRow("Charged today", "+${x.energyCharged}")
-        SummaryRow("Used today", "−${x.energyDrained}")
+        energyWords(x, times)?.let { Text(it) }
+        if (x.energy.guessed) Dim("Last night wasn't recorded, so the app counts on your usual sleep.")
     }
-    if (x.energy.size > 1) SectionCard {
+    if (x.energy.past.size > 1) SectionCard {
         Title("Today")
-        TimeChart(
-            x.energy.map { it.time to it.level }, EnergyBlue, start, start + DayFactsBuilder.DAY_MS, "Shaded: asleep. Touch the chart to read a value.",
-            { "${times.clock(it.first)}: ${it.second.roundToInt()}" }, axis, lo = 0.0, hi = 100.0, shade = asleep(x),
-        )
+        EnergyChart(x, "Shaded: asleep. Dotted: expected until bedtime.")
     }
+    FeelingCard(vm, x)
     SectionCard {
         Title("How it works")
-        Text("Sleep fills it, deep and REM sleep fastest. Being awake empties it slowly, effort empties it quickly. A full night after an easy day brings it back to the top.")
-        Dim("Garmin calls something like this Body Battery. Without heart-rate variability the app can't see a stressful night or how well rest works for you, so take it as a rough guide.")
+        Text("The need for sleep grows from the moment you get up, and your body clock lifts you in the afternoon and lets go in the evening. Sleep makes up for it: a short night leaves you lower all day. Long or hard walks cost some energy too.")
+        Dim("The numbers come from a study that compared 8,040 ratings of pilots and cabin crew with such a model (Ingre 2014). The clock is set by the middle of your own sleep. Coffee, stress and illness aren't in it.")
+        TextButton(onClick = { open("rhythm") }) { Text("Your day: light, coffee and sleep") }
+    }
+}
+
+/** Asks now and then how the user feels, and says after enough answers whether the forecast fits. */
+@Composable
+private fun FeelingCard(vm: AppViewModel, x: Insights) {
+    val logs by vm.logs.data.collectAsStateWithLifecycle()
+    val check = remember(logs) { EnergyCheck.of(logs) }
+    val now = rememberNow()
+    val last = logs.latest(LogKind.FEELING)?.takeIf { now - it.time < 60 * 60_000L }
+    SectionCard {
+        Title("How do you feel now?")
+        Choices((1..5).toList(), last?.value?.toInt(), { EnergyCheck.WORDS[it - 1] }) { v ->
+            // A second tap within the hour is a correction.
+            vm.logs.add(LogEntry(LogKind.FEELING, last?.time ?: System.currentTimeMillis(), v.toDouble(), extra = last?.extra ?: x.energy.now?.level?.roundToInt()?.toString(), id = last?.id ?: java.util.UUID.randomUUID().toString()))
+        }
+        if (check.fits == null) Learning(check.answers, EnergyCheck.NEEDED, "answers", "Then you see here whether the forecast fits you. Answer at different times of the day.")
+        else Text(
+            if (check.fits == true) "The forecast fits you: when it was high you mostly felt awake, when it was low you felt tired."
+            else "The forecast doesn't fit you well: how you felt had little to do with it. Trust yourself more than this curve.",
+        )
     }
 }
 
@@ -205,14 +274,15 @@ internal fun EnergyPage(x: Insights) {
 internal fun asleep(x: Insights): List<LongRange> {
     val out = mutableListOf<LongRange>()
     var from: Long? = null
-    x.energy.forEach { p -> if (p.asleep && from == null) from = p.time; if (!p.asleep) from?.let { out += it..p.time; from = null } }
-    from?.let { out += it..x.energy.last().time }
+    x.energy.past.forEach { p -> if (p.asleep && from == null) from = p.time; if (!p.asleep) from?.let { out += it..p.time; from = null } }
+    from?.let { out += it..x.energy.past.last().time }
     return out
 }
 
 @Composable
-internal fun StressPage(x: Insights, open: (String) -> Unit) {
+internal fun StressPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) {
     val times = rememberTimes()
+    val logs by vm.logs.data.collectAsStateWithLifecycle()
     val s = x.today.stress ?: x.stressToday.takeIf { it.isNotEmpty() }?.map { it.second }?.average()
     val start = x.midnight()
     SectionCard {
@@ -230,6 +300,17 @@ internal fun StressPage(x: Insights, open: (String) -> Unit) {
         val groups = x.stressToday.groupingBy { HeartMath.stressWord(it.second) }.eachCount()
         listOf("High", "Medium", "Low", "Calm").forEach { w -> val c = groups[w] ?: 0; BarRow(w, "${(c / n * 100).roundToInt()}%", c / n, BodyPurple) }
     }
+    val answered = logs.of(LogKind.MOMENT)
+    x.moments.lastOrNull { m -> answered.none { it.time == m.from } && x.now - m.to < 3 * DayFactsBuilder.DAY_MS }?.let { MomentCard(vm, it) }
+    if (answered.isNotEmpty()) SectionCard {
+        Title("What was behind it")
+        val mostly = remember(logs) { Moments.mostly(logs) }
+        val known = remember(logs) { Moments.known(logs).size }
+        if (mostly != null) Text("Your fast moments are mostly this: ${mostly.first.lowercase()} (${mostly.second} of ${mostly.third}).")
+        else if (known < Moments.ANSWERS) Learning(known, Moments.ANSWERS, "answers", "Then the app can say what is behind most of them.")
+        else Text("There is no single thing behind most of them.")
+        answered.takeLast(5).asReversed().forEach { e -> EntryRow(e.text, times.at(e.time, x.now), "+${e.value.roundToInt()} bpm") { vm.logs.remove(e.id) } }
+    }
     SectionCard {
         Title("Calm down in two minutes")
         Text("Slow breathing brings the heart rate down for most people.")
@@ -237,6 +318,21 @@ internal fun StressPage(x: Insights, open: (String) -> Unit) {
     }
     Dim("Worked out from how far your heart rate is above rest while you hardly move. Coffee, a meal, heat or a cold raise it too. The big apps also use heart-rate variability, which this watch can't measure.")
     NotMedical()
+}
+
+/** Asks what was behind a stretch with a fast heart. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MomentCard(vm: AppViewModel, m: Moment) {
+    val times = rememberTimes()
+    SectionCard {
+        CardTitle(Icons.Filled.Favorite, HeartRed, "What was it?")
+        Text("${times.at(m.from, rememberNow())} to ${times.clock(m.to)}: ${m.above} beats a minute above usual, while you were sitting or standing still.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (Moments.CAUSES + Moments.UNKNOWN).forEach { c -> OutlinedButton(onClick = { vm.logs.add(Moments.answer(m, c)) }) { Text(c) } }
+        }
+        Dim("After a while the app can say what is behind most of these moments.")
+    }
 }
 
 // ---------------------------------------------------------------- vitals and fitness
@@ -310,20 +406,36 @@ internal fun FitnessPage(x: Insights, open: (String) -> Unit) {
     }
     if (x.habits.isNotEmpty()) SectionCard {
         Title("Habits for a long healthy life")
-        Dim("Averages of the last 30 days.")
-        x.habits.forEach { HabitBar(it) }
+        Dim("Averages of the last 30 days" + if (x.longView.days >= LongView.ENOUGH) ", and of the months before." else ".")
+        x.habits.forEach { HabitBar(it, x.longView) }
+        if (x.longView.days < LongView.ENOUGH) Learning(x.longView.days, LongView.ENOUGH, "days", "It needs ${LongView.ENOUGH} days that are older than a month. Then you see here whether each habit got better or worse.")
+        else x.longView.vo2max?.let { then -> f?.let { SummaryRow("VO₂max in the months before", "${then.roundToInt()}, now ${it.vo2max.roundToInt()}") } }
+        if (x.habits.any { it.name == "Strength training" && it.points < 60 }) TextButton(onClick = { open("guided") }) { Text("Guided strength workouts, no equipment") }
     }
     WeekBars(x, "Resting heart rate by day", HeartRed, format = { "%.0f bpm".format(it) }) { it.restingHr?.toDouble() }
     NotMedical()
 }
 
 @Composable
-private fun HabitBar(p: Part) = BarRow(p.name, p.value, p.points / 100f, scoreTint(p.points), p.explain)
+private fun HabitBar(p: Part, long: LongView) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    BarRow(p.name, p.value, p.points / 100f, scoreTint(p.points), p.explain)
+    long.before(p)?.let { b ->
+        val (icon, word, tint) = when (long.way(p, b)) {
+            LongView.Way.BETTER -> Triple(Icons.AutoMirrored.Filled.TrendingUp, "Better", FoodGreen)
+            LongView.Way.WORSE -> Triple(Icons.AutoMirrored.Filled.TrendingDown, "Less good", FairAmber)
+            LongView.Way.SAME -> Triple(Icons.AutoMirrored.Filled.TrendingFlat, "About the same", Color.Gray)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, Modifier.size(18.dp), tint = ink(tint))
+            Text("$word. In the months before: ${b.value}", fontSize = 13.sp)
+        }
+    }
+}
 
 // ---------------------------------------------------------------- tonight
 
 @Composable
-internal fun PlanPage(vm: AppViewModel, x: Insights) {
+internal fun PlanPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) {
     val p = x.sleepPlan
     val s by vm.reminders.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf(false) }
@@ -335,7 +447,13 @@ internal fun PlanPage(vm: AppViewModel, x: Insights) {
             if (left != null) "That time has passed. If you fall asleep now, you still get ${Scores.hm(left)} before you get up at ${SleepAnalysis.clockOfMinutes(p.wakeMinute)}."
             else "That gives you ${Scores.hm(p.needMin)} before you get up at ${SleepAnalysis.clockOfMinutes(p.wakeMinute)}.",
         )
+        val early = p.earlier ?: 0
+        if (early >= 45) Text("That is ${Scores.hm(early)} earlier than you usually fall asleep. Go there in small steps, 15 to 30 minutes earlier each night: sleep rarely comes at once.")
+        val usual = x.usualNight
+        if (!s.wakeFixed && usual != null) Dim("You usually get up around ${SleepAnalysis.clockOfMinutes(usual.wake)}, so the app counts on that.")
         OutlinedButton(onClick = { picking = true }) { Text("Change the time I get up") }
+        if (s.wakeFixed && usual != null) TextButton(onClick = { vm.setReminders(s.copy(wakeFixed = false)) }) { Text("Go by my usual time, ${SleepAnalysis.clockOfMinutes(usual.wake)}") }
+        TextButton(onClick = { open("rhythm") }) { Text("Your day: light, coffee and sleep") }
     }
     SectionCard {
         Title("What you need tonight")
@@ -348,10 +466,10 @@ internal fun PlanPage(vm: AppViewModel, x: Insights) {
         Dim(if (p.weekDebtMin < 30) "You have hardly missed any sleep in the last 7 days." else "Over the last 7 days you slept ${Scores.hm(p.weekDebtMin)} less than your goal. It is best made up in small steps, not in one long night.")
     }
     SectionCard {
-        SwitchRow("Remind me to wind down", "Half an hour before you should be asleep for your sleep goal.", s.bedtime) { vm.setReminders(s.copy(bedtime = it)) }
+        SwitchRow("Remind me to wind down", "An hour before you should be asleep.", s.bedtime) { vm.setReminders(s.copy(bedtime = it)) }
     }
     WeekBars(x, "Sleep by night", SleepPurple, x.goals.sleepMin / 60.0, { Scores.hm((it * 60).roundToInt()) }) { it.sleepMin?.div(60.0) }
-    if (picking) TimeDialog("I get up at", s.wakeMinute, { picking = false }) { vm.setReminders(s.copy(wakeMinute = it)); picking = false }
+    if (picking) TimeDialog("I get up at", p.wakeMinute, { picking = false }) { vm.setReminders(s.copy(wakeMinute = it, wakeFixed = true)); picking = false }
 }
 
 // ---------------------------------------------------------------- about you

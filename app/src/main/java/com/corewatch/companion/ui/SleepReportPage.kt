@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +55,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val Good = GoodGreen
 private val Okay = FairAmber
@@ -99,7 +101,7 @@ fun SleepReportPage(readings: List<Reading>, profile: Profile, goalMin: Int, onP
 
     val shown = report
     if (!ready) {
-        Unit
+        CircularProgressIndicator(Modifier.padding(16.dp))
     } else if (shown == null) {
         Box2 {
             Heading("No night to analyse yet")
@@ -361,7 +363,7 @@ private fun StageBar(label: String, min: Int, total: Int, color: Color) {
             progress = { (pct / 100f).coerceIn(0f, 1f) }, color = color, trackColor = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)),
         )
-        Text("%d%% · %s".format(pct.toInt(), SleepAnalysis.hm(min)), Modifier.width(110.dp).padding(start = 8.dp), fontSize = 12.sp)
+        Text("%d%% · %s".format(pct.roundToInt(), SleepAnalysis.hm(min)), Modifier.width(110.dp).padding(start = 8.dp), fontSize = 12.sp)
     }
 }
 

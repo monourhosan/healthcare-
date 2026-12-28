@@ -1,6 +1,7 @@
 package com.corewatch.companion.ui
 
 import android.content.ContentValues
+import android.content.Context
 import android.provider.MediaStore
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,10 +45,13 @@ import com.corewatch.companion.insights.Coach
 import com.corewatch.companion.insights.Insights
 import com.corewatch.companion.insights.Metric
 import com.corewatch.companion.insights.Trend
+import com.corewatch.companion.report.DoctorReport
 import com.corewatch.companion.report.Report
+import com.corewatch.companion.report.shareFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
@@ -198,13 +203,12 @@ internal fun ChallengesPage(x: Insights) {
 // ---------------------------------------------------------------- report
 
 @Composable
-internal fun ReportPage(vm: AppViewModel, x: Insights) {
+internal fun ReportPage(vm: AppViewModel, x: Insights, start: String = "") {
     val logs by vm.logs.data.collectAsStateWithLifecycle()
-    var length by rememberSaveable { mutableIntStateOf(7) }
-    val r = remember(x, logs, length) { Report.of(x, logs, length) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    Choices(listOf(7, 30), length, { if (it == 7) "Week" else "Month" }) { length = it }
+    var length by rememberSaveable { mutableIntStateOf(if (start == "doctor") DOCTOR else 7) }
+    val r = remember(x, logs, length) { Report.of(x, logs, length.coerceAtLeast(7)) }
+    Choices(listOf(7, 30, DOCTOR), length, { when (it) { 7 -> "Week"; 30 -> "Month"; else -> "For the doctor" } }) { length = it }
+    if (length == DOCTOR) { DoctorPart(vm, x); return }
     SectionCard {
         Title(r.title)
         r.notes.forEach { (a, b) -> SummaryRow(a, b) }
@@ -216,18 +220,57 @@ internal fun ReportPage(vm: AppViewModel, x: Insights) {
             EntryRow(l.metric.label, l.before?.let { "Before: $it" + (l.change?.let { c -> " (%+d%%)".format(c) } ?: "") } ?: "", l.now, null)
         }
     }
+    ShareOrSave(vm) { r.writePdf(it) }
+}
+
+private const val DOCTOR = 0
+
+/** Two pages for a visit to the doctor. */
+@Composable
+private fun DoctorPart(vm: AppViewModel, x: Insights) {
+    val logs by vm.logs.data.collectAsStateWithLifecycle()
+    val medicines by vm.medicines.collectAsStateWithLifecycle()
+    var note by rememberSaveable { mutableStateOf(vm.hub.prefs.doctorNote) }
+    val r = remember(x, logs, medicines) { DoctorReport.of(x, logs, medicines) }
+    SectionCard {
+        Title("Before you go")
+        OutlinedTextField(note, { note = it.take(500); vm.hub.prefs.doctorNote = note }, Modifier.fillMaxWidth(), label = { Text("What do you want to ask or tell?") }, minLines = 2)
+        Dim("It is printed at the top, so nothing is forgotten. A visit is short: put the most important thing first.")
+    }
+    SectionCard {
+        Title("The last ${DoctorReport.DAYS} days")
+        Dim("${r.worn} On paper with charts.")
+        r.values.forEach { v -> HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant); EntryRow(v.name, (if (v.usual.startsWith("advised")) v.usual else "Usual: ${v.usual}"), v.week, null) }
+    }
+    r.sections.forEach { s ->
+        SectionCard {
+            Title(s.title)
+            s.note?.let { Dim(it) }
+            s.rows.forEach { (a, b) -> Column { Text(a); Dim(b) } }
+        }
+    }
+    ShareOrSave(vm) { r.writePdf(it, note) }
+    Dim("The app's scores and the watch's own blood pressure are left out, because a doctor can't use them.")
+    NotMedical()
+}
+
+/** Shares the PDF that [write] makes, or puts it into Downloads. */
+@Composable
+private fun ShareOrSave(vm: AppViewModel, write: (Context) -> File) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = {
             scope.launch {
-                val file = withContext(Dispatchers.IO) { runCatching { r.writePdf(context) }.getOrNull() } ?: return@launch vm.hub.say("Couldn't make the PDF")
-                runCatching { context.startActivity(r.shareIntent(context, file)) }.onFailure { vm.hub.say("No app can share a PDF") }
+                val file = withContext(Dispatchers.IO) { runCatching { write(context) }.getOrNull() } ?: return@launch vm.hub.say("Couldn't make the PDF")
+                runCatching { context.startActivity(shareFile(context, file, "application/pdf", "Share report")) }.onFailure { vm.hub.say("No app can share a PDF") }
             }
         }) { Text("Share as PDF") }
         OutlinedButton(onClick = {
             scope.launch {
                 val name = withContext(Dispatchers.IO) {
                     runCatching {
-                        val file = r.writePdf(context)
+                        val file = write(context)
                         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, file.name); put(MediaStore.Downloads.MIME_TYPE, "application/pdf") })!!
                         context.contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
                         file.name

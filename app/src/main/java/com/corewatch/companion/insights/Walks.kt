@@ -30,6 +30,8 @@ class Walk(
     val kcal: Int?,
     /** How many beats the heart slowed down in the two minutes after brisk walking stopped, see [Walks.drop]. */
     val drop: Int? = null,
+    /** The route the phone recorded on this walk, see [Route]. [meters] are measured then. */
+    val route: String? = null,
 )
 
 /** Finds walks: those recorded on the watch, and those that only show in the steps. */
@@ -50,26 +52,78 @@ object Walks {
     /** Steps a minute from which walking is hard work, which starts earlier at a higher age (CADENCE-Adults). */
     fun fast(age: Int): Int = when { age <= 40 -> 130; age <= 50 -> 125; else -> 120 }
 
-    /** The length of a step in metres as the watch uses it (it has no GPS), or a guess from the height. */
-    fun stepMeters(data: Readings, body: Body): Double {
+    /** A recording that goes on for longer than this after the last steps was forgotten. */
+    private const val FORGOTTEN = 20
+
+    /**
+     * A recorded workout as it really was. A walk that was forgotten runs on until the watch ends it after five hours;
+     * it is over with its last walking minute. Everything else stays as it is.
+     */
+    fun real(w: Reading, data: Readings): Reading {
+        val s = w.workout ?: return w
+        if (!Sports.isWalk(s.sportType) || w.value < FORGOTTEN) return w
+        val all = data.of(ReadingType.CADENCE).within(w.time, w.until())
+        val minutes = when {
+            all.size >= w.value / 2 -> all.lastOrNull { it.value >= GOING }?.let { (it.time + MIN - w.time) / MIN.toDouble() } ?: (s.steps / BurnMath.WALKING)
+            // Without single minutes only the totals can tell: hours with hardly a step.
+            w.value >= 120 && s.steps / w.value < STANDING -> s.steps / BurnMath.WALKING
+            else -> return w
+        }.coerceAtLeast(1.0)
+        return if (w.value - minutes < FORGOTTEN) w else w.copy(value = minutes, endTime = w.time + (minutes * MIN).toLong())
+    }
+
+    /** All recorded workouts as they really were, oldest first. With [walks] their distance is the corrected one. */
+    fun recordings(data: Readings, walks: List<Walk> = emptyList()): List<Reading> {
+        val by = walks.filter { it.id != null }.associateBy { it.id }
+        return data.of(ReadingType.EXERCISE).filter { it.workout != null }.map { r -> real(r, data).let { w -> by[w.id]?.let { w.copy(workout = w.workout!!.copy(meters = it.meters)) } ?: w } }
+    }
+
+    /** The length of a step in metres as the watch uses it (it has no GPS). */
+    fun watchStep(data: Readings): Double? {
         val w = data.of(ReadingType.EXERCISE).mapNotNull { it.workout }.filter { it.steps >= 500 && Sports.isWalk(it.sportType) }
         val steps = w.sumOf { it.steps }
-        return if (steps > 0) (w.sumOf { it.meters } / steps.toDouble()).coerceIn(0.4, 1.1) else if (body.heightCm > 0) body.heightCm * 0.00453 else 0.72
+        return if (steps > 0) (w.sumOf { it.meters } / steps.toDouble()).coerceIn(0.4, 1.1) else null
     }
+
+    /** The length of a step: measured with GPS, or what the watch uses, or a guess from the height. */
+    fun stepMeters(data: Readings, body: Body, stride: Stride? = null): Double = stride?.metres ?: watchStep(data) ?: if (body.heightCm > 0) body.heightCm * 0.00453 else 0.72
 
     /** The usual steps a minute in recorded walks, null with less than an hour of them. */
     fun usualCadence(data: Readings): Int? =
         data.of(ReadingType.CADENCE).map { it.value }.filter { it >= GOING }.takeIf { it.size >= 60 }?.let { Stats.median(it)?.roundToInt() }
 
-    /** All walks up to [now], oldest first. */
-    fun find(data: Readings, body: Body, now: Long): List<Walk> {
-        val stepM = stepMeters(data, body)
+    /** All walks up to [now], oldest first. [routes] are the ones the phone recorded, [stride] is the own step length from them. */
+    fun find(data: Readings, body: Body, now: Long, routes: List<Route> = emptyList(), stride: Stride? = null): List<Walk> {
+        val stepM = stepMeters(data, body, stride)
+        val factor = stride?.factor ?: 1.0
         val centre = usualCadence(data)
         val cadence = data.of(ReadingType.CADENCE)
         val heart = data.of(ReadingType.HEART_RATE)
         val works = data.of(ReadingType.EXERCISE).filter { it.workout != null && it.time <= now }
-        val recorded = works.filter { Sports.isWalk(it.workout!!.sportType) }.mapNotNull { recorded(it, cadence.within(it.time, it.until()), heart, centre, body, stepM) }
-        return (recorded + found(data.of(ReadingType.STEPS).filter { it.time <= now }, works, cadence, body, stepM)).sortedBy { it.start }
+        val recorded = works.filter { Sports.isWalk(it.workout!!.sportType) }.mapNotNull { recorded(it, cadence.within(it.time, it.until()), heart, centre, body, stepM, factor) }
+        val all = recorded + found(data.of(ReadingType.STEPS).filter { it.time <= now }, works, cadence, body, stepM)
+        return withRoutes(all, routes.filter { it.start <= now }, body, stepM).sortedBy { it.start }
+    }
+
+    /** Brings walks and routes together: a walk with a route gets its measured length, a route without a walk is one. */
+    private fun withRoutes(walks: List<Walk>, routes: List<Route>, body: Body, stepM: Double): List<Walk> {
+        if (routes.isEmpty()) return walks
+        val left = routes.toMutableList()
+        val out = walks.map { w ->
+            val r = left.maxByOrNull { it.shared(w.start, w.end) }?.takeIf { it.shared(w.start, w.end) >= minOf(w.end - w.start, it.end - it.start) * 0.6 } ?: return@map w
+            left -= r
+            // The way of the walk itself, when the phone followed it from beginning to end. Both begin a little apart from each other.
+            val all = r.whole && r.shared(w.start, w.end) >= (w.end - w.start) * 0.9
+            val meters = if (!all) w.meters else if (w.id == null) r.metres.roundToInt() else (r.line.metresAt(w.end) - r.line.metresAt(w.start)).let { m -> (m * (w.end - w.start) / r.shared(w.start, w.end)).roundToInt() }
+            Walk(w.id, if (w.id == null) r.start else w.start, if (w.id == null) r.end else w.end, w.minutes, w.brisk, w.fast, w.steps, meters, w.cadence, w.pulse, w.drift, w.kcal, w.drop, r.id)
+        }
+        return out + left.mapNotNull { r ->
+            val minutes = r.moving / MIN.toDouble()
+            // The second part of a walk whose recording was interrupted isn't another walk.
+            if (minutes < SHORTEST || walks.any { w -> r.shared(w.start, w.end) >= (r.end - r.start) / 2 }) return@mapNotNull null
+            val steps = r.metres / stepM
+            Walk(null, r.start, r.end, minutes.roundToInt(), r.briskMinutes(stepM), 0, steps.roundToInt(), r.metres.roundToInt(), null, null, null, kcal(listOf(steps / minutes), body, stepM, minutes), route = r.id)
+        }
     }
 
     private fun Reading.until() = endTime ?: (time + (value * MIN).toLong())
@@ -84,7 +138,7 @@ object Walks {
     private fun kcal(steps: List<Double>, body: Body, stepM: Double, minutes: Double = 1.0): Int? =
         body.restKcal?.let { r -> val quiet = r / 1440.0 * BurnMath.AWAKE; steps.sumOf { BurnMath.minute(it, stepM, body.weightKg.toDouble(), quiet) * minutes }.roundToInt() }
 
-    private fun recorded(w: Reading, all: List<Reading>, heart: List<Reading>, centre: Int?, body: Body, stepM: Double): Walk? {
+    private fun recorded(w: Reading, all: List<Reading>, heart: List<Reading>, centre: Int?, body: Body, stepM: Double, factor: Double): Walk? {
         val s = w.workout!!
         val going = all.filter { it.value >= GOING }
         if (all.size < SHORTEST) {
@@ -93,7 +147,7 @@ object Walks {
             val rate = s.steps / w.value
             val minutes = if (rate >= BRISK) w.value else s.steps / BurnMath.WALKING
             if (minutes < SHORTEST) return null
-            return Walk(w.id, w.time, w.until(), minutes.roundToInt(), if (rate >= BRISK) minutes.roundToInt() else 0, 0, s.steps, s.meters, rate.roundToInt().takeIf { it >= GOING }, null, null, kcal(listOf(rate), body, stepM, w.value))
+            return Walk(w.id, w.time, w.until(), minutes.roundToInt(), if (rate >= BRISK) minutes.roundToInt() else 0, 0, s.steps, (s.meters * factor).roundToInt(), rate.roundToInt().takeIf { it >= GOING }, null, null, kcal(listOf(rate), body, stepM, w.value))
         }
         if (going.size < SHORTEST) return null
         // A recording that was forgotten goes on for hours after the walk.
@@ -104,7 +158,7 @@ object Walks {
         val (a, b) = steady.partition { it.first < half }
         return Walk(
             w.id, m.first().time, end, going.size, m.count { it.value >= BRISK }, m.count { it.value >= fast(body.age) },
-            m.sumOf { it.value }.toInt(), m.sumOf { it.value2 ?: (it.value * stepM) }.roundToInt(), going.map { it.value }.average().roundToInt(),
+            m.sumOf { it.value }.toInt(), m.sumOf { r -> r.value2?.times(factor) ?: (r.value * stepM) }.roundToInt(), going.map { it.value }.average().roundToInt(),
             steady.takeIf { it.size >= 10 }?.let { l -> Stats.median(l.map { it.second })?.roundToInt() },
             if (a.size >= 10 && b.size >= 10) (b.map { it.second }.average() - a.map { it.second }.average()).roundToInt() else null,
             kcal(m.map { it.value }, body, stepM), drop(all, heart.within(all.first().time, all.last().time + 3 * MIN)),

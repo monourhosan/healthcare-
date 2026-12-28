@@ -20,6 +20,7 @@ import com.corewatch.companion.ble.ConnState
 import com.corewatch.companion.data.LogEntry
 import com.corewatch.companion.data.LogKind
 import com.corewatch.companion.data.ReadingType
+import com.corewatch.companion.insights.Experiment
 import com.corewatch.companion.insights.Insights
 import com.corewatch.companion.insights.Scores
 import com.corewatch.companion.island.IslandKind
@@ -98,6 +99,8 @@ class Nudges(private val app: Context, private val hub: WatchHub) {
                 NudgeKind.WATER -> if (!late) showWater()
                 NudgeKind.WEIGH -> if (!late && hub.logs.data.value.on(LogKind.WEIGHT, LocalDate.now()).isEmpty()) showWeighTime()
                 NudgeKind.FAST -> if (!late && hub.fast.value == null) showFastTime()
+                NudgeKind.COFFEE -> if (!late) showCoffee()
+                NudgeKind.TRIAL -> if (!late) showTrial()
                 NudgeKind.WEEK, NudgeKind.ALARM -> {
                     // The phone may have started the app only for this: give the numbers a moment.
                     withTimeoutOrNull(8_000) { hub.insights.filterNotNull().first() }
@@ -147,6 +150,18 @@ class Nudges(private val app: Context, private val hub: WatchHub) {
         ID_WEIGH, IslandKind.WEIGHT, "Time to weigh yourself", if (prefs.scaleAddress.isEmpty()) "Best in the morning, before breakfast." else "Just step on the scale, the app takes in the weight on its own.", "weight",
     )
 
+    private fun showCoffee() {
+        notify(ID_COFFEE, IslandKind.COFFEE, "Last coffee until ${SleepAnalysis.clockOfMinutes(prefs.nudges.coffeeMinute)}", "Later than that it still costs you sleep tonight. Tea and cola count too.", "rhythm")
+        buzzIfWanted()
+    }
+
+    private fun showTrial() {
+        val day = Experiment.dayOf(ZonedDateTime.now())
+        val e = Experiment.running(hub.logs.data.value, day) ?: return
+        val n = e.night(day) ?: return
+        notify(ID_TRIAL, IslandKind.TRIAL, if (e.draw[n]) "Your experiment: today with" else "Your experiment: today without", if (e.draw[n]) e.trial.on else e.trial.off, "experiment")
+    }
+
     private fun showFastTime() {
         val start = PendingIntent.getBroadcast(app, ID_FAST, Intent(app, Receiver::class.java).setAction(ACTION_FAST), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         notify(ID_FAST, IslandKind.FAST, "Time to start your fast", "${prefs.fastHours} hours without food from now on.", "fasting", listOf("Start now" to start))
@@ -179,6 +194,8 @@ class Nudges(private val app: Context, private val hub: WatchHub) {
         "fast_done" -> showFastDone(prefs.fastHours)
         "move" -> showMove(90)
         "water" -> showWater()
+        "coffee" -> showCoffee()
+        "trial" -> showTrial()
         else -> showHeart(130)
     }
 
@@ -220,6 +237,11 @@ class Nudges(private val app: Context, private val hub: WatchHub) {
 
     /** Tells about a goal reached or a badge earned today, once. New badges are kept for good. */
     suspend fun onInsights(x: Insights) {
+        hub.reminders.onPlan(x.sleepPlan.bedMinute, x.sleepPlan.wakeMinute)
+        // Between bedtime and getting up the plan is about to change, and no coffee is due.
+        if (prefs.nudges.coffeeMinute != x.windows.coffee) { prefs.nudges = prefs.nudges.copy(coffeeMinute = x.windows.coffee); if (prefs.nudges.coffee) schedule() }
+        val trial = Experiment.running(hub.logs.data.value, Experiment.dayOf(ZonedDateTime.now()))?.trial?.remindAt(x.sleepPlan.bedMinute, x.sleepPlan.wakeMinute) ?: -1
+        if (prefs.nudges.trialMinute != trial && hub.logs.data.value.loaded) { prefs.nudges = prefs.nudges.copy(trialMinute = trial); schedule() }
         val s = prefs.nudges
         if (x.today.steps >= x.goals.steps && prefs.lastGoalShown != x.today.day) {
             prefs.lastGoalShown = x.today.day
@@ -271,6 +293,7 @@ class Nudges(private val app: Context, private val hub: WatchHub) {
         // With the app open no notification is needed to get to the buttons. From the background Android only allows this
         // while the island's service is switched on.
         if (!inIsland) runCatching { app.startActivity(alarmScreen()) }
+        hub.ble.stayAwake(RING_MS + 5_000)
         ringing = hub.scope.launch {
             repeat((RING_MS / 6_000).toInt()) {
                 if (onWrist && hub.ble.state.value == ConnState.CONNECTED) hub.ble.protocol.findWatch()
@@ -399,6 +422,8 @@ class Nudges(private val app: Context, private val hub: WatchHub) {
         private const val ID_WEIGH = 38
         private const val ID_WEIGHED = 39
         private const val ID_FAST = 40
+        private const val ID_COFFEE = 41
+        private const val ID_TRIAL = 42
         private fun medicineNotification(id: String, minute: Int) = 10_000 + Math.floorMod("$id@$minute".hashCode(), 50_000)
     }
 }

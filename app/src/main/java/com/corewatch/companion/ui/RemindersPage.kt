@@ -53,9 +53,9 @@ import java.time.ZoneId
 @Composable
 fun RemindersPage(vm: AppViewModel) {
     val s by vm.reminders.collectAsStateWithLifecycle()
-    val goal by vm.sleepGoalMin.collectAsStateWithLifecycle()
-    val data by vm.repo.data.collectAsStateWithLifecycle()
-    val usualWake = remember(data) { ReminderRules.usualWake(data.of(ReadingType.SLEEP), ZoneId.systemDefault()) }
+    val x by vm.insights.collectAsStateWithLifecycle()
+    val plan = x?.sleepPlan
+    val usualWake = x?.usualNight?.wake
     var picking by remember { mutableStateOf(false) }
 
     NotificationsOffCard()
@@ -82,20 +82,18 @@ fun RemindersPage(vm: AppViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("I get up at", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(SleepAnalysis.clockOfMinutes(s.wakeMinute), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(SleepAnalysis.clockOfMinutes(plan?.wakeMinute ?: s.wakeMinute), fontSize = 28.sp, fontWeight = FontWeight.Bold)
             }
             OutlinedButton(onClick = { picking = true }) { Text("Change") }
         }
-        if (usualWake != null && usualWake != s.wakeMinute) {
-            TextButton(onClick = { vm.setReminders(s.copy(wakeMinute = usualWake)) }) {
-                Text("Use my usual time, ${SleepAnalysis.clockOfMinutes(usualWake)}")
-            }
+        if (usualWake != null) {
+            if (s.wakeFixed) TextButton(onClick = { vm.setReminders(s.copy(wakeFixed = false)) }) { Text("Go by my usual time, ${SleepAnalysis.clockOfMinutes(usualWake)}") }
+            else Dim("Your usual time of the last two weeks.")
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Text(
-            "Reminder at ${SleepAnalysis.clockOfMinutes(ReminderRules.remindAt(s.wakeMinute, goal))}. Be asleep by " +
-                "${SleepAnalysis.clockOfMinutes(ReminderRules.sleepBy(s.wakeMinute, goal))} for ${SleepAnalysis.hm(goal)} of sleep.",
-        )
+        plan?.let { p ->
+            Text("Tonight at ${SleepAnalysis.clockOfMinutes(ReminderRules.remindAt(p.wakeMinute, p.needMin))}. Be asleep by ${SleepAnalysis.clockOfMinutes(p.bedMinute)} for ${SleepAnalysis.hm(p.needMin)} of sleep.")
+        }
         Text(
             "Change your sleep goal under Health > Sleep. The reminder comes within about 10 minutes of that time, or later when the phone has been lying still for long.",
             style = MaterialTheme.typography.bodySmall,
@@ -106,13 +104,13 @@ fun RemindersPage(vm: AppViewModel) {
     NudgeCards(vm)
 
     if (picking) {
-        val time = rememberTimePickerState(s.wakeMinute / 60, s.wakeMinute % 60, is24Hour = false)
+        val time = rememberTimePickerState((plan?.wakeMinute ?: s.wakeMinute) / 60, (plan?.wakeMinute ?: s.wakeMinute) % 60, is24Hour = false)
         AlertDialog(
             onDismissRequest = { picking = false },
             title = { Text("I get up at") },
             text = { TimePicker(time) },
             confirmButton = {
-                TextButton(onClick = { vm.setReminders(s.copy(wakeMinute = time.hour * 60 + time.minute)); picking = false }) { Text("Save") }
+                TextButton(onClick = { vm.setReminders(s.copy(wakeMinute = time.hour * 60 + time.minute, wakeFixed = true)); picking = false }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
         )
@@ -215,6 +213,8 @@ private fun NudgeCards(vm: AppViewModel) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SwitchRow("Drink water", "During the day, until you reach your water goal.", n.water) { vm.setNudges(n.copy(water = it)) }
         if (n.water) Choices(listOf(60, 90, 120, 180), n.waterEveryMin, { if (it % 60 == 0) "Every ${it / 60} h" else "Every $it min" }) { vm.setNudges(n.copy(waterEveryMin = it)) }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SwitchRow("Last coffee", "Half an hour before the time from which a cup would cost you sleep. It follows your bedtime.", n.coffee) { vm.setNudges(n.copy(coffee = it)) }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SwitchRow("High heart rate", "When it goes above your limit while you sit still. The watch measures every 10 minutes, so this is no emergency alarm.", n.heart) { vm.setNudges(n.copy(heart = it)) }
         if (n.heart) Choices(listOf(100, 110, 120, 130, 140), n.heartHigh, { "$it bpm" }) { vm.setNudges(n.copy(heartHigh = it)) }

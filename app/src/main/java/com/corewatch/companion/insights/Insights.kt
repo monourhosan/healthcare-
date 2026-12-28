@@ -8,6 +8,7 @@ import com.corewatch.companion.data.ReadingRepository
 import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.data.Readings
 import com.corewatch.companion.data.toDay
+import com.corewatch.companion.reminders.ReminderRules
 import com.corewatch.companion.sleep.Regularity
 import com.corewatch.companion.sleep.SleepAnalysis
 import com.corewatch.companion.sleep.SleepRegularity
@@ -23,6 +24,8 @@ data class Goals(
     val steps: Int = 8000,
     val sleepMin: Int = 480,
     val wakeMinute: Int = 420,
+    /** The user chose [wakeMinute]. Otherwise the usual time counts as soon as it is known. */
+    val wakeFixed: Boolean = false,
     val waterMl: Int = 2000,
     /** The days without work, bit 0 = Monday … bit 6 = Sunday. */
     val freeDays: Int = 0b1100000,
@@ -41,10 +44,7 @@ class Insights(
     /** Oldest first; the last one is today. */
     val days: List<DayFacts>,
     val readiness: Readiness?,
-    /** From midnight until now. */
-    val energy: List<Energy.Point>,
-    val energyCharged: Int,
-    val energyDrained: Int,
+    val energy: EnergyDay,
     val stressToday: List<Pair<Long, Double>>,
     val hourlySteps: IntArray,
     val training: Training,
@@ -77,6 +77,18 @@ class Insights(
     val hrv: HrvState,
     val cuff: CuffState,
     val markers: Markers,
+    /** The own step length, measured with the phone's GPS. Null until the first walk of a kilometre with a route. */
+    val stride: Stride? = null,
+    /** Active minutes of the last 7 days and the goal for them. */
+    val week: WeekTarget,
+    /** The usual night of two weeks, null with too few nights. */
+    val usualNight: UsualNight?,
+    /** What the hours of today are good for. */
+    val windows: DayWindows,
+    /** The long-term habits in the months before the last 30 days. */
+    val longView: LongView,
+    /** Stretches of the last 30 days with a fast heart at rest. */
+    val moments: List<Moment>,
 ) {
     val regular: Regularity? get() = regularity.takeIf { it.days >= SleepRegularity.MIN_DAYS }
     val today: DayFacts get() = days.last()
@@ -94,11 +106,13 @@ class InsightsBuilder {
         // Heart rate and steps are only in memory for a while. Before that, the stored results are the better ones.
         val complete = today.minusDays(ReadingRepository.WINDOW_DAYS - 2L).toString()
         val byDay = java.util.TreeMap<String, DayFacts>(stored.filterKeys { it < today.toString() })
-        val walks = Walks.find(data, goals.body, now)
-        dayBuilder.build(data, goals.body, goals.sleepMin, zone, now, walks, live?.takeIf { it.day == today }?.steps ?: 0).forEach { if (it.day >= complete || it.day !in byDay) byDay[it.day] = it }
+        val routes = RouteCode.all(logs)
+        val stride = Stride.of(routes, data)
+        val walks = Walks.find(data, goals.body, now, routes, stride)
+        dayBuilder.build(data, goals.body, goals.sleepMin, zone, now, walks, live?.takeIf { it.day == today }?.steps ?: 0, stride).forEach { if (it.day >= complete || it.day !in byDay) byDay[it.day] = it }
         val t = byDay[today.toString()] ?: DayFacts(today.toString())
         byDay[today.toString()] = if (live != null && live.day == today) t.copy(
-            steps = maxOf(t.steps, live.steps ?: 0), kcal = maxOf(t.kcal, live.calories ?: 0), meters = maxOf(t.meters, live.distanceM ?: 0),
+            steps = maxOf(t.steps, live.steps ?: 0), kcal = maxOf(t.kcal, live.calories ?: 0), meters = maxOf(t.meters, ((live.distanceM ?: 0) * (stride?.factor ?: 1.0)).toInt()),
         ) else t
 
         val ill = RestMode.days(logs, today, zone)
@@ -122,13 +136,13 @@ class InsightsBuilder {
         val spans = HeartMath.spans(data.since(ReadingType.HEART_RATE, from).filter { it.time <= now }.map { it.time to it.value })
         val sleep = data.of(ReadingType.SLEEP).filter { (it.endTime ?: it.time) >= from }
         val awake = spans.filterNot { DayFactsBuilder.asleep(sleep, it.time) }
-        val curve = Energy.curve(spans, sleep, rest, goals.body, from, now, goals.sleepMin)
-        val todays = curve.filter { it.time >= midnight }
-        val steps = todays.zipWithNext { a, b -> b.level - a.level }
+        val usualNight = UsualNight.of(days, today)
+        val plan = Scores.sleepPlan(days, today, goals.sleepMin, if (goals.wakeFixed) goals.wakeMinute else usualNight?.let { (it.wake + 2) / 5 * 5 % 1440 } ?: goals.wakeMinute, usualNight)
+        val energy = Energy.today(Energy.curve(spans, sleep, rest, goals.body, from, now, bedtime(plan, days.last(), now, zone), usualNight, zone), midnight)
 
         val hrToday = data.since(ReadingType.HEART_RATE, midnight).filter { it.time <= now }.map { it.time to it.value }
         val stepsToday = data.since(ReadingType.STEPS, midnight)
-        val workouts = data.of(ReadingType.EXERCISE).filter { (it.endTime ?: it.time) >= midnight }
+        val workouts = Walks.recordings(data).filter { (it.endTime ?: it.time) >= midnight }
 
         val training = Scores.training(days, today, awake.map { it.time to HeartMath.load(it, rest, goals.body) }, now)
         val ready = Scores.readiness(days, days.lastIndex, goals.sleepMin)
@@ -139,7 +153,7 @@ class InsightsBuilder {
         }
         val cuff = CuffState.of(logs, data.of(ReadingType.BLOOD_PRESSURE), zone)
         val vitals = Scores.vitals(days, today, cuff.fits == true)
-        val plan = Scores.sleepPlan(days, today, goals.sleepMin, goals.wakeMinute)
+        val week = WeekTarget.of(days, today)
         val effects = Journal.effects(logs, days, zone)
         val streaks = listOf(
             Progress.streak("Step goal", days, today) { it.steps >= goals.steps },
@@ -153,24 +167,33 @@ class InsightsBuilder {
         val cadence = Walks.usualCadence(data)
         val walking = Walking.of(walks, cadence, today, zone, now, restMode.on, readiness?.day)
         val worn = days.filter { (it.worn ?: 0) >= Wear.ENOUGH }.map { it.date }.toSet()
-        val burn = Burn.of(dayBuilder.burns[today], dayBuilder.burns.filterKeys { it < today && it in worn }.values.toList(), goals.body, cadence ?: 105, Walks.stepMeters(data, goals.body))
+        val burn = Burn.of(dayBuilder.burns[today], dayBuilder.burns.filterKeys { it < today && it in worn }.values.toList(), goals.body, cadence ?: 105, Walks.stepMeters(data, goals.body, stride))
         val fitness = Scores.fitness(days, goals.body, WalkTest.latest(logs, today, zone))
+        val strength = LongView.strengthDays(logs, data, zone)
         val hrv = HrvState.of(days)
         val markers = Markers.of(days, logs, goals.body, fitness, walking, regular.takeIf { it.days >= SleepRegularity.MIN_DAYS }?.index, hrv, cuff, today, zone)
         val causes = if ((signs.level ?: SignLevel.NONE) == SignLevel.NONE) emptyList() else Signs.causes(days, days.lastIndex, logs, zone, logs.of(LogKind.PERIOD).map { it.time.toDay(zone) })
         return Insights(
-            now, zone, goals, days, readiness, todays,
-            steps.filter { it > 0 }.sum().roundToInt(), (-steps.filter { it < 0 }.sum()).roundToInt(),
+            now, zone, goals, days, readiness, energy,
             DayFactsBuilder.stressSeries(hrToday, stepsToday, workouts, sleep, rest, goals.body.maxHr),
             DayFactsBuilder.hourly(stepsToday, zone), training, vitals, plan,
-            fitness, Scores.habits(days, goals.body),
-            Progress.records(days, data, zone),
+            fitness, Scores.habits(days, goals.body, strength),
+            Progress.records(days, data, zone, walks),
             streaks,
             Progress.badges(days, logs, goals.steps, goals.sleepMin, goals.waterMl, today, zone),
             Progress.challenges(days, logs, goals.steps, goals.sleepMin, goals.waterMl, today, zone),
-            effects, Coach.focus(readiness, signs, restMode, training, days, plan, logs, goals, now, zone), rest,
-            signs, causes, restMode, regular, shift, Headlines.of(days, vitals, effects, streaks, shift, walking), burn, walking, hrv, cuff, markers,
+            effects, Coach.focus(readiness, signs, restMode, week, training, days, plan, logs, goals, now, zone), rest,
+            signs, causes, restMode, regular, shift, Headlines.of(days, vitals, effects, streaks, shift, walking), burn, walking, hrv, cuff, markers, stride,
+            week, usualNight, DayWindows(plan.wakeMinute, plan.bedMinute), LongView.of(days, strength, goals.body, fitness, today),
+            Moments.find(data, Walks.recordings(data), now),
         )
+    }
+
+    /** When tonight's sleep should begin, or [now] when that has passed or the night is already behind the user. */
+    private fun bedtime(plan: SleepPlan, today: DayFacts, now: Long, zone: ZoneId): Long {
+        val clock = Instant.ofEpochMilli(now).atZone(zone)
+        if (Coach.sleepLeft(plan, today, now, zone) != null) return now
+        return ReminderRules.next(clock, plan.bedMinute).toInstant().toEpochMilli()
     }
 }
 
@@ -194,7 +217,7 @@ object Coach {
     }
 
     fun focus(
-        readiness: Readiness?, signs: BodySigns, rest: RestMode, training: Training, days: List<DayFacts>, plan: SleepPlan,
+        readiness: Readiness?, signs: BodySigns, rest: RestMode, week: WeekTarget, training: Training, days: List<DayFacts>, plan: SleepPlan,
         logs: Logs, goals: Goals, now: Long, zone: ZoneId,
     ): Focus {
         val today = days.last()
@@ -215,8 +238,7 @@ object Coach {
         if (clock.hour in 4..11 && today.hrv == null && (logs.latest(LogKind.HRV)?.time ?: 0L) > now - 14 * DayFactsBuilder.DAY_MS) tips += Tip("Your morning check: one minute with the phone on your chest.", "check")
         val left = goals.steps - today.steps
         if (left > 0 && clock.hour in 9..21 && !rest.on) tips += Tip("%,d steps to your goal: a walk of about %d minutes.".format(left, (left / 100.0).roundToInt().coerceAtLeast(1)), "move")
-        val missing = 150 - training.activeMinWeek
-        if (missing > 0 && !rest.on && (readiness == null || readiness.day >= DayWord.STEADY)) tips += Tip("${training.activeMinWeek} active minutes in the last 7 days. Another $missing get you to the 150 a week that doctors advise.", "load")
+        if (week.missing > 0 && !rest.on && (readiness == null || readiness.day >= DayWord.STEADY)) tips += Tip("${week.done} active minutes in the last 7 days. Another ${week.missing} get you to ${if (week.goal < WeekTarget.ADVISED) "your goal of ${week.goal}, a little more than your usual week" else "the ${week.goal} a week that doctors advise"}.", "load")
         val late = sleepLeft(plan, today, now, zone)
         if (late != null) tips += Tip("It's past your bedtime. If you fall asleep now, you still get ${Scores.hm(late)} before ${SleepAnalysis.clockOfMinutes(plan.wakeMinute)}.", "plan")
         else if (clock.hour >= 17) tips += Tip("Be asleep by ${SleepAnalysis.clockOfMinutes(plan.bedMinute)} to get the ${Scores.hm(plan.needMin)} you need tonight.", "plan")
@@ -352,6 +374,7 @@ enum class Metric(val label: String, val unit: String, /** 1 more is better, -1 
     BURN("Calories burned", "kcal", 0, { it.burn?.takeIf { _ -> (it.worn ?: 100) >= Wear.ENOUGH } }),
     CALORIES("Active calories, from the watch", "kcal", 1, { it.kcal.takeIf { v -> v > 0 } }),
     ACTIVE("Active minutes", "min", 1, { it.activeMin.takeIf { _ -> it.hrAvg != null } }),
+    STILL("Longest time without steps", "", -1, { it.stillMax }),
     EFFORT("Effort", "", 0, { it.effort.takeIf { _ -> it.hrAvg != null } }),
     READINESS("Readiness", "", 1, { it.readiness }),
     SLEEP("Sleep", "h", 1, { it.sleepMin?.div(60.0) }),
@@ -390,6 +413,7 @@ enum class Metric(val label: String, val unit: String, /** 1 more is better, -1 
 
     fun format(v: Double): String = when (this) {
         SLEEP -> Scores.hm((v * 60).roundToInt())
+        STILL -> Scores.hm(v.roundToInt())
         DISTANCE, WATER -> "%.1f".format(v)
         EFFORT, STRESS, WEIGHT, MOOD, WORN, PER_STEP, BREATHS -> "%.1f".format(v)
         else -> "%,d".format(v.roundToInt())
@@ -419,6 +443,7 @@ class Trend(val points: List<Pair<LocalDate, Double>>, val average: Double?, val
 /** Heart rate during one workout. */
 class WorkoutDetail(val samples: List<Pair<Long, Double>>, val zones: List<Int>, val load: Double, val effect: Double) {
     companion object {
+        /** [w] should come from [Walks.real], or hours of sitting count as part of a forgotten walk. */
         fun of(w: Reading, data: Readings, rest: Int, body: Body): WorkoutDetail {
             val end = w.endTime ?: (w.time + (w.value * 60_000).toLong())
             val inside = data.of(ReadingType.HEART_RATE).filter { it.time in w.time..end }.map { it.time to it.value }

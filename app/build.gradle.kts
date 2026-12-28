@@ -7,6 +7,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// With -Pscreens the tests also draw the app's pages into pictures on this computer, see app/src/screens.
+val screens = providers.gradleProperty("screens").isPresent
+
 android {
     namespace = "com.corewatch.companion"
     compileSdk = 36
@@ -15,8 +18,8 @@ android {
         applicationId = "com.corewatch.companion"
         minSdk = 29
         targetSdk = 35
-        versionCode = 20
-        versionName = "2.0"
+        versionCode = 21
+        versionName = "2.1"
         // The watch maker's DFU key is not stored in the repo: put `dfu.key=<64 hex chars>` in local.properties.
         val props = Properties().apply {
             rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) }
@@ -33,6 +36,20 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // A test copy that installs next to the real app ("Core Health Dev"), so trying something out touches neither the
+        // user's data nor the watch link. How to fill it with a copy of the data: docs/TECHNICAL_NOTES.md.
+        create("dev") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".dev"
+            matchingFallbacks += "debug"
+            // -PminDev: the test copy goes through the minifier like the real app, to find out what that breaks.
+            if (providers.gradleProperty("minDev").isPresent) {
+                isDebuggable = false
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            }
+        }
     }
 
     compileOptions {
@@ -48,7 +65,11 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // The test classes don't depend on each other, so two run at a time.
+        unitTests.all { it.maxParallelForks = 2; if (screens) it.maxHeapSize = "2g" }
+        unitTests.isIncludeAndroidResources = screens
     }
+    if (screens) sourceSets.getByName("test").java.srcDir("src/screens/java")
 }
 
 dependencies {
@@ -72,4 +93,5 @@ dependencies {
     implementation("androidx.health.connect:connect-client:1.1.0-rc01")
 
     testImplementation("junit:junit:4.13.2")
+    if (screens) testImplementation("org.robolectric:robolectric:4.14.1")
 }

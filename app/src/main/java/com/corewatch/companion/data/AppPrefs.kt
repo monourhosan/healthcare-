@@ -109,6 +109,79 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("hc_walk_heart_v3", false)
         set(value) = prefs.edit().putBoolean("hc_walk_heart_v3", value).apply()
 
+    /** Set once steps that were really the running total of the day are put right (see StepRepair). */
+    var stepTotalsFixed: Boolean
+        get() = prefs.getBoolean("step_totals_v1", false)
+        set(value) = prefs.edit().putBoolean("step_totals_v1", value).apply()
+
+    /** Days (ISO) whose steps have to be deleted from Health Connect and written again. */
+    var hcStepDays: Set<String>
+        get() = prefs.getStringSet("hc_step_days", null).orEmpty().toSet()
+        set(value) = prefs.edit().putStringSet("hc_step_days", value).apply()
+
+    // ---- routes ----
+
+    /** Walks are recorded with the phone's GPS too. */
+    var walkRoute: Boolean
+        get() = prefs.getBoolean("walk_route", false)
+        set(value) = prefs.edit().putBoolean("walk_route", value).apply()
+
+    /** How the next walk goes: the id of a guided walk, or empty for the user's own pace. */
+    var walkHow: String
+        get() = prefs.getString("walk_how", "") ?: ""
+        set(value) = prefs.edit().putString("walk_how", value).apply()
+
+    /** What the user wants to ask or tell at the next visit to the doctor. */
+    var doctorNote: String
+        get() = prefs.getString("doctor_note", "").orEmpty()
+        set(value) = prefs.edit().putString("doctor_note", value).apply()
+
+    /** A voice tells the time after every kilometre. */
+    var walkVoice: Boolean
+        get() = prefs.getBoolean("walk_voice", true)
+        set(value) = prefs.edit().putBoolean("walk_voice", value).apply()
+
+    // ---- backup ----
+
+    /** The settings that go into a backup, and the other way round. */
+    fun forBackup(): List<BackupSetting> = BackupSettings.of(prefs.all)
+    fun fromBackup(l: List<BackupSetting>) = prefs.edit().apply {
+        BackupSettings.values(l).forEach { (k, v) ->
+            when (v) {
+                is Boolean -> putBoolean(k, v); is Int -> putInt(k, v); is Long -> putLong(k, v); is Float -> putFloat(k, v); is String -> putString(k, v)
+                is Set<*> -> putStringSet(k, v.map { it.toString() }.toSet())
+            }
+        }
+    }.apply()
+
+    /** The folder for the weekly copy (a tree address of Android), empty = none. */
+    var backupFolder: String
+        get() = prefs.getString("backup_folder", "").orEmpty()
+        set(value) = prefs.edit().putString("backup_folder", value).apply()
+
+    /** The copies the app has put there itself, oldest first. */
+    var backupFiles: List<String>
+        get() = prefs.getString("backup_files", "").orEmpty().split('\n').filter { it.isNotBlank() }
+        set(value) = prefs.edit().putString("backup_files", value.joinToString("\n")).apply()
+    /** A copy that is being written. When the app is stopped in the middle, the half file is removed next time. */
+    var backupPending: String
+        get() = prefs.getString("backup_pending", "").orEmpty()
+        set(value) { prefs.edit().putString("backup_pending", value).commit() }
+    var lastBackup: Long
+        get() = prefs.getLong("backup_last", 0L)
+        set(value) = prefs.edit().putLong("backup_last", value).apply()
+    var lastAutoBackup: Long
+        get() = prefs.getLong("backup_last_auto", 0L)
+        set(value) = prefs.edit().putLong("backup_last_auto", value).apply()
+    var backupError: String?
+        get() = prefs.getString("backup_error", null)
+        set(value) = prefs.edit().putString("backup_error", value).apply()
+
+    /** The hint on the Today tab keeps quiet until then. */
+    var backupHintAfter: Long
+        get() = prefs.getLong("backup_hint_after", 0L)
+        set(value) = prefs.edit().putLong("backup_hint_after", value).apply()
+
     // ---- link and sync ----
 
     /** False after the user pressed Disconnect: then nothing connects until they press Connect or open the app again. */
@@ -150,10 +223,25 @@ class AppPrefs(context: Context) {
         get() = prefs.getInt("wake_minute", 7 * 60)
         set(value) = prefs.edit().putInt("wake_minute", value).apply()
 
+    /** The user chose [wakeMinute]. It was stored along with other settings before, so 7:00 alone doesn't prove it. */
+    var wakeFixed: Boolean
+        get() = prefs.getBoolean("wake_fixed", wakeMinute != 7 * 60)
+        set(value) = prefs.edit().putBoolean("wake_fixed", value).apply()
+
+    /** When to be asleep tonight and when the user gets up, from the last calculation: for reminders while nothing else is loaded. */
+    var tonight: Pair<Int, Int>
+        get() = prefs.getInt("plan_wake", wakeMinute).let { w -> prefs.getInt("plan_bed", ReminderRules.sleepBy(w, sleepGoalMin)) to w }
+        set(value) = prefs.edit().putInt("plan_bed", value.first).putInt("plan_wake", value.second).apply()
+
     /** Id of the last night the morning summary was shown for. */
     var lastNightShown: String?
         get() = prefs.getString("last_night_shown", null)
         set(value) = prefs.edit().putString("last_night_shown", value).apply()
+
+    /** How much sleep that summary spoke of, in minutes. When the night turns out longer, it is put right. */
+    var lastNightMin: Int
+        get() = prefs.getInt("last_night_min", 0)
+        set(value) = prefs.edit().putInt("last_night_min", value).apply()
 
     /** The low-battery reminder was shown and the watch has not been charged since. */
     var batteryWarned: Boolean
@@ -236,6 +324,19 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("scale_address", "").orEmpty()
         set(value) = prefs.edit().putString("scale_address", value).apply()
 
+    /** The phone may sleep between two syncs; an alarm wakes it for the next one (see SyncAlarm). */
+    var lightSleep: Boolean
+        get() = prefs.getBoolean("light_sleep", true)
+        set(value) = prefs.edit().putBoolean("light_sleep", value).apply()
+
+    /** How often that alarm came far too late. */
+    var lateSyncs: Int
+        get() = prefs.getInt("late_syncs", 0)
+        set(value) = prefs.edit().putInt("late_syncs", value).apply()
+    var lateSyncAt: Long
+        get() = prefs.getLong("late_sync_at", 0)
+        set(value) = prefs.edit().putLong("late_sync_at", value).apply()
+
     /** Take in a weighing while the app is closed too. */
     var scaleAlways: Boolean
         get() = prefs.getBoolean("scale_always", true)
@@ -245,6 +346,11 @@ class AppPrefs(context: Context) {
     var people: List<Person>
         get() = prefs.getString("people", null)?.let { runCatching { Json.decodeFromString<List<Person>>(it) }.getOrNull() }.orEmpty()
         set(value) = prefs.edit().putString("people", Json.encodeToString(value)).apply()
+
+    /** What of the log is in Health Connect, as OwnRecords.key. */
+    var hcLogs: Set<String>
+        get() = prefs.getStringSet("hc_logs", null).orEmpty().toSet()
+        set(value) = prefs.edit().putStringSet("hc_logs", value).apply()
 
     /** The weights that are in Health Connect, each as "id|time|kg|fat". */
     var hcWeights: Set<String>
@@ -279,7 +385,7 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("hidden_tools", "").orEmpty().split('\n').filter { it.isNotBlank() }.toSet()
         set(value) = prefs.edit().putString("hidden_tools", value.joinToString("\n")).apply()
 
-    val goals: Goals get() = Goals(Body(ageYears, sex, heightCm, weightKg, ownMaxHr), stepGoal, sleepGoalMin, wakeMinute, waterGoal, freeDays)
+    val goals: Goals get() = Goals(Body(ageYears, sex, heightCm, weightKg, ownMaxHr), stepGoal, sleepGoalMin, wakeMinute, wakeFixed, waterGoal, freeDays)
 
     // ---- reminders by the clock and by what the watch measures ----
 
@@ -292,6 +398,7 @@ class AppPrefs(context: Context) {
                 prefs.getBoolean("alarm_on", d.alarm), prefs.getInt("alarm_minute", d.alarmMinute), prefs.getInt("alarm_days", d.alarmDays),
                 prefs.getBoolean("nudge_weigh", d.weigh), prefs.getInt("nudge_weigh_minute", d.weighMinute), prefs.getInt("nudge_weigh_days", d.weighDays),
                 prefs.getBoolean("nudge_fast", d.fast), prefs.getInt("nudge_fast_minute", d.fastMinute),
+                prefs.getBoolean("nudge_coffee", d.coffee), prefs.getInt("plan_coffee", d.coffeeMinute), prefs.getInt("plan_trial", d.trialMinute),
             )
         }
         set(v) = prefs.edit().putBoolean("nudge_move", v.move).putBoolean("nudge_water", v.water).putInt("nudge_water_every", v.waterEveryMin)
@@ -299,7 +406,8 @@ class AppPrefs(context: Context) {
             .putBoolean("nudge_cheer", v.cheer).putBoolean("nudge_buzz", v.buzz)
             .putBoolean("alarm_on", v.alarm).putInt("alarm_minute", v.alarmMinute).putInt("alarm_days", v.alarmDays)
             .putBoolean("nudge_weigh", v.weigh).putInt("nudge_weigh_minute", v.weighMinute).putInt("nudge_weigh_days", v.weighDays)
-            .putBoolean("nudge_fast", v.fast).putInt("nudge_fast_minute", v.fastMinute).apply()
+            .putBoolean("nudge_fast", v.fast).putInt("nudge_fast_minute", v.fastMinute)
+            .putBoolean("nudge_coffee", v.coffee).putInt("plan_coffee", v.coffeeMinute).putInt("plan_trial", v.trialMinute).apply()
 
     /** The island around the camera. */
     var island: IslandSettings

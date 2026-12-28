@@ -26,6 +26,8 @@ import androidx.health.connect.client.units.Length
 import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.units.Percentage
 import androidx.health.connect.client.units.Pressure
+import com.corewatch.companion.data.LogEntry
+import com.corewatch.companion.data.LogKind
 import com.corewatch.companion.data.Reading
 import com.corewatch.companion.data.ReadingType
 import java.time.Instant
@@ -60,7 +62,7 @@ class HealthConnectManager(private val context: Context) {
         HealthPermission.getWritePermission(ExerciseSessionRecord::class),
         HealthPermission.getWritePermission(WeightRecord::class),
         HealthPermission.getWritePermission(BodyFatRecord::class),
-    )
+    ) + OwnRecords.KINDS.values.map { HealthPermission.getWritePermission(it) }
 
     fun permissionContract(): ActivityResultContract<Set<String>, Set<String>> =
         PermissionController.createRequestPermissionResultContract()
@@ -100,7 +102,11 @@ class HealthConnectManager(private val context: Context) {
         all: List<Reading> = readings,
         /** Title and notes (the sleep report) for a night, or null to write the plain "Sleep". */
         sleepInfo: (Reading) -> Pair<String, String>? = { null },
+        /** A workout as it really was: a recording that was forgotten ends with the last steps. */
+        real: (Reading) -> Reading = { it },
     ): Set<String> {
+        // Health Connect ignores a record that isn't newer than the one it has under the same id.
+        val now = System.currentTimeMillis()
         val granted = grantedPermissions()
         val written = mutableSetOf<String>()
         val records = mutableListOf<Pair<Record, List<String>>>()
@@ -127,21 +133,22 @@ class HealthConnectManager(private val context: Context) {
 
         for (r in readings) {
             val t = Instant.ofEpochMilli(r.time)
-            val end = Instant.ofEpochMilli(r.endTime?.takeIf { it > r.time } ?: (r.time + 60_000))
+            val until = if (r.type == ReadingType.EXERCISE) real(r).endTime else r.endTime
+            val end = Instant.ofEpochMilli(until?.takeIf { it > r.time } ?: (r.time + 60_000))
             val record: Record? = when (r.type) {
                 ReadingType.HEART_RATE, ReadingType.CADENCE -> null
                 ReadingType.STEPS -> StepsRecord(
                     startTime = t, startZoneOffset = offset(t), endTime = end, endZoneOffset = offset(end),
-                    count = r.value.toLong().coerceAtLeast(1), metadata = meta(r.id, r.endTime ?: r.time),
+                    count = r.value.toLong().coerceAtLeast(1), metadata = meta(r.id, now),
                 )
                 ReadingType.SPO2 -> OxygenSaturationRecord(
-                    time = t, zoneOffset = offset(t), percentage = Percentage(r.value.coerceIn(0.0, 100.0)), metadata = meta(r.id, r.endTime ?: r.time),
+                    time = t, zoneOffset = offset(t), percentage = Percentage(r.value.coerceIn(0.0, 100.0)), metadata = meta(r.id, now),
                 )
                 ReadingType.BLOOD_PRESSURE -> BloodPressureRecord(
                     time = t, zoneOffset = offset(t),
                     systolic = Pressure.millimetersOfMercury(r.value.coerceIn(20.0, 200.0)),
                     diastolic = Pressure.millimetersOfMercury((r.value2 ?: 80.0).coerceIn(10.0, 180.0)),
-                    metadata = meta(r.id, r.endTime ?: r.time),
+                    metadata = meta(r.id, now),
                 )
                 ReadingType.SLEEP -> (if (r.isNap) null else sleepInfo(r)).let { info ->
                     SleepSessionRecord(
@@ -169,11 +176,11 @@ class HealthConnectManager(private val context: Context) {
                 )
                 ReadingType.CALORIES -> ActiveCaloriesBurnedRecord(
                     startTime = t, startZoneOffset = offset(t), endTime = end, endZoneOffset = offset(end),
-                    energy = Energy.kilocalories(r.value.coerceAtLeast(0.0)), metadata = meta(r.id, r.endTime ?: r.time),
+                    energy = Energy.kilocalories(r.value.coerceAtLeast(0.0)), metadata = meta(r.id, now),
                 )
                 ReadingType.DISTANCE -> DistanceRecord(
                     startTime = t, startZoneOffset = offset(t), endTime = end, endZoneOffset = offset(end),
-                    distance = Length.meters(r.value.coerceAtLeast(0.0)), metadata = meta(r.id, r.endTime ?: r.time),
+                    distance = Length.meters(r.value.coerceAtLeast(0.0)), metadata = meta(r.id, now),
                 )
             }
             if (record != null && writePermissionFor(r.type) in granted) records += record to listOf(r.id)
@@ -210,6 +217,19 @@ class HealthConnectManager(private val context: Context) {
             if (fatToo) client.deleteRecords(BodyFatRecord::class, emptyList(), ids.map { it + FAT })
         }
         return true
+    }
+
+    /**
+     * Writes [fresh] entries of the log and removes those with the ids in [gone]. Returns the kinds that the user has
+     * allowed; the others wait until then.
+     */
+    suspend fun syncOwn(fresh: Collection<LogEntry>, gone: Map<LogKind, List<String>>): Set<LogKind> {
+        val granted = grantedPermissions()
+        val kinds = OwnRecords.KINDS.filterValues { HealthPermission.getWritePermission(it) in granted }
+        val now = System.currentTimeMillis()
+        fresh.filter { it.kind in kinds }.mapNotNull { OwnRecords.of(it, now, ZoneId.systemDefault()) }.chunked(200).forEach { client.insertRecords(it) }
+        gone.forEach { (kind, ids) -> kinds[kind]?.let { type -> ids.chunked(200).forEach { client.deleteRecords(type, emptyList(), it) } } }
+        return kinds.keys
     }
 
     private fun writePermissionFor(type: ReadingType): String = when (type) {

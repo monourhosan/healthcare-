@@ -3,19 +3,28 @@ package com.corewatch.companion.reminders
 import com.corewatch.companion.data.Reading
 import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.insights.SignLevel
-import java.time.Instant
-import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /** When to remind and when to stay quiet. No Android code, so it can be tested on its own. */
 object ReminderRules {
     /** Time to wind down before going to sleep. */
-    const val WIND_DOWN_MIN = 30
+    const val WIND_DOWN_MIN = 60
 
     /** Warn at this watch battery level … */
     const val BATTERY_LOW = 20
     /** … and only again after it has been above this one. */
     const val BATTERY_OK = 30
+
+    /**
+     * The watch tells about a sleep stage only when it is over, and its longest ones so far took 66 minutes. So a night that
+     * seems to have ended half an hour ago may still go on. It is over when the sleeper has walked since, or after this long.
+     */
+    private const val SURE_MIN = 75
+    private const val UP_MIN = 30
+    private const val UP_STEPS = 50
+
+    /** A night that turns out this much longer than what was said is worth a correction. */
+    private const val GREW_MIN = 30
 
     /** Last night is no news any more this long after getting up. */
     private const val MORNING_HOURS = 6
@@ -72,21 +81,19 @@ object ReminderRules {
         !resting && (level == SignLevel.MAJOR && major || level == SignLevel.MINOR && major && minor)
 
     /**
-     * The night to tell the user about, or null: the newest real night, not shown before, that ended at least half an
-     * hour ago (the watch still extends the record when somebody dozes off again) and at most [MORNING_HOURS] ago.
+     * The night to tell the user about, or null: the newest real night, not shown before, that is over (see [SURE_MIN]) since at
+     * most [MORNING_HOURS]. [steps] gives the steps since a time.
      */
-    fun nightToShow(nights: List<Reading>, lastShown: String?, now: Long): Reading? {
+    fun nightToShow(nights: List<Reading>, lastShown: String?, now: Long, steps: (Long) -> Int): Reading? = newest(nights, now, steps)?.takeIf { it.id != lastShown }
+
+    /** The night that was shown with [shownMin] minutes of sleep and then went on: somebody walked at night and slept again. */
+    fun nightThatGrew(nights: List<Reading>, lastShown: String?, shownMin: Int, now: Long, steps: (Long) -> Int): Reading? =
+        newest(nights, now, steps)?.takeIf { it.id == lastShown && shownMin > 0 && it.value * 60 >= shownMin + GREW_MIN }
+
+    private fun newest(nights: List<Reading>, now: Long, steps: (Long) -> Int): Reading? {
         val night = nights.filter { it.type == ReadingType.SLEEP && !it.isNap && it.value >= MIN_NIGHT_HOURS }.maxByOrNull { it.time } ?: return null
         val end = night.endTime ?: return null
-        return night.takeIf { it.id != lastShown && now - end in 30 * MINUTE..MORNING_HOURS * 60 * MINUTE }
-    }
-
-    /** The usual wake-up time over the last nights (minutes after midnight, to the nearest 5), or null without enough nights. */
-    fun usualWake(nights: List<Reading>, zone: ZoneId): Int? {
-        val ends = nights.filter { it.type == ReadingType.SLEEP && !it.isNap && it.value >= MIN_NIGHT_HOURS }
-            .sortedByDescending { it.time }.take(7).mapNotNull { it.endTime }
-            .map { Instant.ofEpochMilli(it).atZone(zone).run { hour * 60 + minute } }
-            .sorted()
-        return if (ends.size < 3) null else (ends[ends.size / 2] + 2) / 5 * 5 % 1440
+        val since = now - end
+        return night.takeIf { since <= MORNING_HOURS * 60 * MINUTE && (since >= SURE_MIN * MINUTE || since >= UP_MIN * MINUTE && steps(end) >= UP_STEPS) }
     }
 }

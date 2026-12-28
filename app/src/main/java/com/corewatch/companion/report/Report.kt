@@ -2,11 +2,6 @@ package com.corewatch.companion.report
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.corewatch.companion.data.LogKind
@@ -73,58 +68,31 @@ class Report(val from: LocalDate, val to: LocalDate, val lines: List<ReportLine>
 
     val title get() = "${from.format(day)} to ${to.format(day)}"
 
-    /** Writes the report into the app's cache and returns the file. A4, in points. */
+    /** Writes the report into the app's cache and returns the file. */
     fun writePdf(context: Context): File {
-        val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, "Core Health report $from to $to.pdf")
-        val doc = PdfDocument()
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(20, 20, 22); textSize = 10f }
-        val bold = Paint(text).apply { typeface = Typeface.DEFAULT_BOLD }
-        val grey = Paint(text).apply { color = Color.rgb(105, 105, 112) }
-        val rule = Paint().apply { color = Color.rgb(215, 215, 220); strokeWidth = 0.6f }
-        var number = 0
-        var page: PdfDocument.Page? = null
-        var y = 0f
-        fun canvas(): Canvas = page!!.canvas
-        fun next() { page?.let(doc::finishPage); number++; page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, number).create()); y = 56f }
-        fun room(h: Float) { if (page == null || y + h > 800f) next() }
-        fun heading(s: String) { room(60f); y += 14; bold.textSize = 13f; canvas().drawText(s, 40f, y, bold); y += 18; bold.textSize = 10f }
-        fun row(cells: List<String>, at: List<Float>, p: Paint = text) {
-            room(18f)
-            cells.forEachIndexed { i, c -> canvas().drawText(c, at[i], y, p) }
-            canvas().drawLine(40f, y + 5, 555f, y + 5, rule)
-            y += 17
-        }
-        next()
-        bold.textSize = 22f; canvas().drawText("Health report", 40f, y, bold); y += 20
-        grey.textSize = 12f; canvas().drawText(title, 40f, y, grey); grey.textSize = 10f; y += 12
-        heading("Averages")
-        row(listOf("", "This period", "Before", "Change"), listOf(40f, 260f, 370f, 480f), grey)
-        lines.forEach { l -> row(listOf(l.metric.label, l.now, l.before ?: "--", l.change?.let { "%+d%%".format(it) } ?: "--"), listOf(40f, 260f, 370f, 480f)) }
-        heading("In numbers")
-        notes.forEach { (a, b) -> row(listOf(a, b), listOf(40f, 320f)) }
-        heading("Day by day")
-        val at = listOf(40f, 130f, 185f, 240f, 300f, 350f, 410f, 470f, 520f)
-        row(listOf("Day", "Steps", "Active", "Sleep", "Score", "Resting HR", "Avg HR", "SpO₂", "BP"), at, grey)
-        days.forEach { d ->
-            row(
+        val s = Sheet("Measured by a wrist watch and worked out by the Core Health app. Estimates, not a medical examination.")
+        s.title("Health report", title)
+        s.heading("Averages")
+        val four = listOf(40f, 260f, 370f, 480f)
+        // Without an earlier period there is nothing to compare with.
+        if (lines.any { it.before != null }) s.table(listOf("", "This period", "Before", "Change"), four) {
+            lines.forEach { l -> s.row(listOf(l.metric.label, l.now, l.before ?: "--", l.change?.let { "%+d%%".format(it) } ?: "--"), four) }
+        } else lines.forEach { l -> s.row(listOf(l.metric.label, l.now), four.take(2)) }
+        s.heading("In numbers")
+        notes.forEach { (a, b) -> s.row(listOf(a, b), listOf(40f, 320f)) }
+        s.heading("Day by day")
+        val at = listOf(40f, 130f, 185f, 240f, 300f, 350f, 415f, 470f, 512f)
+        s.table(listOf("Day", "Steps", "Active", "Sleep", "Score", "Resting HR", "Avg HR", "SpO₂", "BP"), at) { days.forEach { d ->
+            s.row(
                 listOf(
                     d.date.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())), "%,d".format(d.steps), "${d.activeMin} min", d.sleepMin?.let { "%d:%02d".format(it / 60, it % 60) } ?: "--",
                     d.sleepScore?.toString() ?: "--", d.restingHr?.toString() ?: "--", d.hrAvg?.toString() ?: "--", d.spo2?.let { "$it%" } ?: "--", if (d.sys != null && d.dia != null) "${d.sys}/${d.dia}" else "--",
                 ),
                 at,
             )
-        }
-        room(40f); y += 14
-        canvas().drawText("Measured by a wrist watch and worked out by the Core Health app. Estimates, not a medical examination.", 40f, y, grey)
-        page?.let(doc::finishPage)
-        file.outputStream().use { doc.writeTo(it) }
-        doc.close()
-        return file
+        } }
+        return s.save(context, "Core Health report $from to $to.pdf")
     }
-
-    fun shareIntent(context: Context, file: File): Intent = shareFile(context, file, "application/pdf", "Share report")
 }
 
 /** Lets the user choose an app for a file in the cache's "reports" folder. */

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Balance
+import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
@@ -93,6 +95,8 @@ private fun look(kind: IslandKind): Pair<ImageVector, Color> = when (kind) {
     IslandKind.FACE -> Icons.Outlined.Watch to Color(0xFF85B7EB)
     IslandKind.WEIGHT -> Icons.Outlined.MonitorWeight to Color(0xFFD9A8F0)
     IslandKind.FAST -> Icons.Outlined.Timer to Yellow
+    IslandKind.COFFEE -> Icons.Outlined.Coffee to Color(0xFFD9A066)
+    IslandKind.TRIAL -> Icons.Outlined.Balance to Color(0xFFD9A8F0)
 }
 
 /**

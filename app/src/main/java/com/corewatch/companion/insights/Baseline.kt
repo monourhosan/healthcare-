@@ -9,8 +9,11 @@ import kotlin.math.abs
 class Baseline(val usual: Double, /** Like a standard deviation, but not blown up by single odd values. */ val spread: Double, /** How many days it is based on. */ val days: Int) {
     val trusted get() = days >= TRUSTED
 
-    /** Where 19 of 20 normal days lie, never narrower than [slack] to each side: the watch itself isn't more exact than that. */
-    fun range(slack: Double): ClosedFloatingPointRange<Double> = maxOf(slack, 2 * spread).let { (usual - it)..(usual + it) }
+    /**
+     * Where 19 of 20 normal days lie, never narrower than [slack] to each side: the watch itself isn't more exact than that.
+     * And never wider than [most]: with very uneven nights a sleep of three hours would count as usual.
+     */
+    fun range(slack: Double, most: Double = Double.MAX_VALUE): ClosedFloatingPointRange<Double> = maxOf(slack, minOf(2 * spread, most)).let { (usual - it)..(usual + it) }
 
     companion object {
         /** So many values are used … */

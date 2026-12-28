@@ -65,10 +65,10 @@ class SleepAndRemindersTest {
 
     @Test fun `bedtime is counted back from getting up`() {
         assertEquals(23 * 60 + 30, ReminderRules.sleepBy(6 * 60 + 30, 420))
-        assertEquals(23 * 60, ReminderRules.remindAt(6 * 60 + 30, 420))
+        assertEquals("an hour before", 22 * 60 + 30, ReminderRules.remindAt(6 * 60 + 30, 420))
         assertEquals(60, ReminderRules.sleepBy(8 * 60, 420))
-        assertEquals(30, ReminderRules.remindAt(8 * 60, 420))
-        assertEquals(23 * 60 + 45, ReminderRules.remindAt(7 * 60 + 15, 420))
+        assertEquals(0, ReminderRules.remindAt(8 * 60, 420))
+        assertEquals(23 * 60 + 15, ReminderRules.remindAt(7 * 60 + 15, 420))
     }
 
     @Test fun `the next alarm is later today or tomorrow, never now`() {
@@ -95,18 +95,34 @@ class SleepAndRemindersTest {
         val end = calm.endTime!!
         val nap = calm.copy(id = "nap", time = end + 60 * min, endTime = end + 90 * min, value = 0.5, value2 = 1.0)
         val nights = listOf(calm, nap)
-        assertNull("may still be asleep", ReminderRules.nightToShow(nights, null, end + 10 * min))
-        assertEquals(calm.id, ReminderRules.nightToShow(nights, null, end + 40 * min)?.id)
-        assertNull("already shown", ReminderRules.nightToShow(nights, calm.id, end + 40 * min))
-        assertNull("too late", ReminderRules.nightToShow(nights, null, end + 7 * 60 * min))
-        assertNull(ReminderRules.nightToShow(emptyList(), null, end))
-        assertNull("only a short fragment", ReminderRules.nightToShow(listOf(calm.copy(value = 1.0)), null, end + 40 * min))
+        fun show(l: List<Reading>, shown: String?, at: Long, steps: Int = 200) = ReminderRules.nightToShow(l, shown, at, { steps })
+        assertNull("may still be asleep", show(nights, null, end + 10 * min))
+        assertEquals(calm.id, show(nights, null, end + 40 * min)?.id)
+        assertNull("already shown", show(nights, calm.id, end + 40 * min))
+        assertNull("too late", show(nights, null, end + 7 * 60 * min))
+        assertNull(show(emptyList(), null, end))
+        assertNull("only a short fragment", show(listOf(calm.copy(value = 1.0)), null, end + 40 * min))
     }
 
-    @Test fun `the usual time to get up is the middle one`() {
-        fun until(day: Int, time: String) = Reading("sl-$day", ReadingType.SLEEP, ms("2026-03-%02dT00:00:00".format(day)), 7.0, endTime = ms("2026-03-%02dT$time".format(day)))
-        assertNull(ReminderRules.usualWake(listOf(until(1, "07:00:00"), until(2, "07:00:00")), zone))
-        assertEquals(7 * 60 + 10, ReminderRules.usualWake(listOf(until(1, "06:00:00"), until(2, "07:11:00"), until(3, "11:00:00")), zone))
+    @Test fun `a night isn't over while a long stage may still be running`() {
+        val end = calm.endTime!!
+        fun show(minutes: Int, steps: Int) = ReminderRules.nightToShow(listOf(calm), null, end + minutes * min) { from -> assertEquals(end, from); steps }
+        assertNull("lying still: the watch reports a stage of an hour only when it is over", show(40, 0))
+        assertNull("a step to the light switch is not getting up", show(60, 12))
+        assertEquals("up and walking", calm.id, show(31, 60)?.id)
+        assertEquals("nobody lies in one stage for this long", calm.id, show(76, 0)?.id)
+    }
+
+    @Test fun `a night that went on is told again, once`() {
+        val end = calm.endTime!!
+        fun grew(shown: String?, was: Int, steps: Int = 100) = ReminderRules.nightThatGrew(listOf(calm), shown, was, end + 45 * min) { steps }
+        val now = (calm.value * 60).toInt()
+        assertEquals(calm.id, grew(calm.id, now - 80)?.id)
+        assertNull("the same night, the same length", grew(calm.id, now))
+        assertNull("ten minutes more are not worth it", grew(calm.id, now - 10))
+        assertNull("another night was shown", grew("other", now - 80))
+        assertNull("from a version that didn't note the length", grew(calm.id, 0))
+        assertNull("may still go on", grew(calm.id, now - 80, steps = 0))
     }
 
     // ---- face previews ----

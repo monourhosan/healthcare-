@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.Spa
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Timelapse
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -100,6 +103,10 @@ import com.corewatch.companion.sleep.SleepAnalysis
 import com.corewatch.companion.sleep.SleepRegularity
 import com.corewatch.companion.train.Plans
 import com.corewatch.companion.train.Routines
+import com.corewatch.companion.insights.Experiment
+import com.corewatch.companion.insights.Moments
+import androidx.compose.material.icons.filled.Balance
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -112,10 +119,12 @@ private const val LOOK_BACK = "Progress"
 
 /** Everything the Today tab can open from its lists. */
 private enum class Tool(val key: String, val label: String, val group: String, val icon: ImageVector, val tint: Color) {
+    FULL("full", "Full check", BODY, Icons.Filled.MonitorHeart, HeartRed),
     MARKERS("markers", "Biomarkers", BODY, Icons.Filled.Biotech, HeartRed),
     SIGNS("signs", "Body signs", BODY, Icons.Filled.HealthAndSafety, HeartRed),
     REGULAR("regular", "Regular sleep", BODY, Icons.Filled.Schedule, SleepPurple),
     BURN("burn", "Calories burned", BODY, Icons.Filled.LocalFireDepartment, ActivityOrange),
+    RHYTHM("rhythm", "Your day", BODY, Icons.Filled.WbSunny, DaylightGold),
     ENERGY("energy", "Energy", BODY, Icons.Filled.BatteryChargingFull, EnergyBlue),
     STRESS("stress", "Stress", BODY, Icons.Filled.Psychology, BodyPurple),
     PLAN("plan", "Tonight's sleep", BODY, Icons.Filled.Bedtime, SleepPurple),
@@ -123,6 +132,7 @@ private enum class Tool(val key: String, val label: String, val group: String, v
     CYCLE("cycle", "Cycle", BODY, Icons.Filled.EventRepeat, HeartRed),
 
     WALKING("walking", "Walking", TRAIN, Icons.Filled.Hiking, ActivityOrange),
+    ROUTES("routes", "Routes", TRAIN, Icons.Filled.Map, ActivityOrange),
     WALKTEST("walktest", "Walk test", TRAIN, Icons.Filled.Speed, ActivityOrange),
     LOAD("load", "Training load", TRAIN, Icons.Filled.TrendingUp, ActivityOrange),
     GUIDED("guided", "Guided workouts", TRAIN, Icons.Filled.SelfImprovement, ActivityOrange),
@@ -140,6 +150,7 @@ private enum class Tool(val key: String, val label: String, val group: String, v
     MEASURES("measures", "Body measurements", TRACK, Icons.Filled.Straighten, BadgeGold),
     FASTING("fasting", "Fasting", TRACK, Icons.Filled.Timelapse, BadgeGold),
     JOURNAL("journal", "Journal", TRACK, Icons.Filled.AutoStories, SleepPurple),
+    EXPERIMENT("experiment", "Experiments", TRACK, Icons.Filled.Balance, BodyPurple),
     MEDICINE("medicine", "Medicines", TRACK, Icons.Filled.Medication, OxygenBlue),
     GLUCOSE("glucose", "Blood sugar", TRACK, Icons.Filled.Bloodtype, HeartRed),
     BREATHE("breathe", "Breathing", TRACK, Icons.Filled.Air, EnergyBlue),
@@ -150,10 +161,11 @@ private enum class Tool(val key: String, val label: String, val group: String, v
     CHALLENGES("challenges", "Challenges", LOOK_BACK, Icons.Filled.Flag, FoodGreen),
     REPORT("report", "Report", LOOK_BACK, Icons.Filled.Description, Color(0xFF8E8E93)),
     COACH("coach", "Ask the coach", LOOK_BACK, Icons.Filled.Forum, SleepPurple),
+    BACKUP("backup", "Backup", LOOK_BACK, Icons.Filled.Save, FoodGreen),
 }
 
 /** The keys of all pages: those in the lists and those that only other pages open. */
-private val PAGES = Tool.entries.map { it.key }.toSet() + setOf("readiness", "vitals", "move", "profile", "session", "workout", "day", "tools", "all", "weighing", "weighings", "compare", "scale", "people", "person")
+private val PAGES = Tool.entries.map { it.key }.toSet() + setOf("readiness", "vitals", "move", "profile", "session", "workout", "route", "day", "tools", "all", "weighing", "weighings", "compare", "scale", "people", "person")
 
 /**
  * The Today tab: how you are, what the day is good for, and one tap to everything else. Pages are named by a key, some
@@ -188,6 +200,8 @@ fun TodayScreen(
     fun known(p: String) = when (val key = p.substringBefore(':')) {
         "routine" -> Routines.byId(p.substringAfter(':')) != null
         "planned" -> Plans.all.any { it.id == p.substringAfter(':') }
+        "session" -> p.split(':').let { s -> s.size == 3 && Plans.all.firstOrNull { it.id == s[1] }?.sessions?.getOrNull((s[2].toIntOrNull() ?: 0) - 1) != null }
+        "day" -> dateOf(p.substringAfter(':')) != null
         else -> key in PAGES
     }
     LaunchedEffect(page) {
@@ -200,12 +214,16 @@ fun TodayScreen(
         null -> Front(vm, x, modifier, scroll, ::open, onHealthPage)
         "readiness" -> with("Readiness") { ReadinessPage(it, ::open) }
         "walking" -> with("Walking") { WalkingPage(vm, it, ::open) }
+        "routes" -> with("Routes") { RoutesPage(vm, it, ::open) }
+        "route" -> with("Route") { RoutePage(vm, it, value, ::open, ::back) }
         "burn" -> with("Calories burned") { BurnPage(vm, it, ::open) }
         "load" -> with("Training load") { LoadPage(it) }
         "move" -> with("Movement") { MovePage(it, stepGoal, vm::setStepGoal) }
-        "energy" -> with("Energy") { EnergyPage(it) }
-        "stress" -> with("Stress") { StressPage(it, ::open) }
+        "energy" -> with("Energy") { EnergyPage(vm, it, ::open) }
+        "rhythm" -> with("Your day") { RhythmPage(vm, it, ::open) }
+        "stress" -> with("Stress") { StressPage(vm, it, ::open) }
         "vitals" -> with("Vitals") { VitalsPage(vm, it) }
+        "full" -> with("Full check") { FullCheckPage(vm, it, ::open) }
         "markers" -> with("Biomarkers") { MarkersPage(it, ::open) }
         "check" -> with("Morning check") { CheckPage(vm, it) }
         "cuff" -> shown("Blood pressure") { CuffPage(vm, ::open) }
@@ -214,7 +232,7 @@ fun TodayScreen(
         "signs" -> with("Body signs") { SignsPage(vm, it) }
         "regular" -> with("Regular sleep") { RegularPage(vm, it) }
         "fitness" -> with("Fitness age") { FitnessPage(it, ::open) }
-        "plan" -> with("Tonight's sleep") { PlanPage(vm, it) }
+        "plan" -> with("Tonight's sleep") { PlanPage(vm, it, ::open) }
         "profile" -> shown("About you") { AboutYouPage(vm) }
         "cycle" -> shown("Cycle") { CyclePage(vm) }
         "water" -> shown("Water") { WaterPage(vm) }
@@ -228,34 +246,38 @@ fun TodayScreen(
         "person" -> { val people by vm.hub.people.collectAsStateWithLifecycle(); shown(people.firstOrNull { it.id == value }?.name ?: "Removed") { PersonPage(vm, value, ::open, ::back) } }
         "measures" -> shown("Body measurements") { MeasuresPage(vm, ::open) }
         "fasting" -> shown("Fasting") { FastingPage(vm) }
-        "journal" -> shown("Journal") { JournalPage(vm, x) }
+        "journal" -> shown("Journal") { JournalPage(vm, x, ::open) }
+        "experiment" -> with("Experiments") { ExperimentPage(vm, it, value, ::open) }
         "medicine" -> shown("Medicines") { MedicinePage(vm) }
         "glucose" -> shown("Blood sugar") { GlucosePage(vm) }
         "breathe" -> shown("Breathing") { BreathePage(vm) }
         "guided" -> shown("Guided workouts") { GuidedPage(::open) }
         "timer" -> shown("Interval timer") { TimerPage(vm) }
-        "routine" -> Routines.byId(value)?.let { r -> shown(r.name) { RoutinePage(vm, r, null, 0) } }
+        "routine" -> Routines.byId(value)?.let { r -> shown(r.name) { RoutinePage(vm, r, null, 0, ::open) } }
         "plans" -> shown("Training plans") { PlansPage(vm, ::open) }
         "planned" -> Plans.all.firstOrNull { it.id == value }?.let { p -> shown(p.name) { PlanDetailPage(vm, p, ::open) } }
         "session" -> {
             val n = value.substringAfter(':').toIntOrNull() ?: 1
-            Plans.all.firstOrNull { it.id == value.substringBefore(':') }?.let { p -> p.sessions.getOrNull(n - 1)?.let { r -> shown("Session $n") { RoutinePage(vm, r, p.id, n) } } }
+            Plans.all.firstOrNull { it.id == value.substringBefore(':') }?.let { p -> p.sessions.getOrNull(n - 1)?.let { r -> shown("Session $n") { RoutinePage(vm, r, p.id, n, ::open) } } }
         }
         "strength" -> shown("Strength log") { StrengthPage(vm) }
         "workouts" -> with("Your workouts") { WorkoutListPage(vm, it, ::open) }
         "workout" -> with("Workout") { WorkoutPageOf(vm, it, value, ::open) }
         "trends" -> with("Trends") { TrendsPage(vm, it, value) }
         "calendar" -> with("Calendar") { CalendarPage(it, ::open) }
-        "day" -> { val d = LocalDate.parse(value); with(d.format(shortDay)) { DayPage(it, d, vm) } }
+        "day" -> dateOf(value)?.let { d -> with(d.format(shortDay)) { DayPage(it, d, vm) } }
         "badges" -> with("Records and badges") { BadgesPage(it) }
         "challenges" -> with("Challenges") { ChallengesPage(it) }
-        "report" -> with("Report") { ReportPage(vm, it) }
+        "report" -> with("Report") { ReportPage(vm, it, value) }
         "coach" -> with("Ask the coach") { CoachPage(it) }
+        "backup" -> shown("Backup") { BackupPage(vm) }
         "all" -> shown("All tools") { AllToolsPage(vm, x, ::open) }
         "tools" -> shown("What to show") { ToolsPage(vm) }
         else -> LaunchedEffect(page) { back() }
     }
 }
+
+private fun dateOf(s: String) = runCatching { LocalDate.parse(s) }.getOrNull()
 
 /** The cycle page is offered to everyone who didn't say that they are male. Any row can be switched on or off. */
 private fun visible(t: Tool, hidden: Set<String>, sex: Sex) = if (t == Tool.CYCLE && sex == Sex.MALE) "+cycle" in hidden else t.key !in hidden
@@ -272,16 +294,19 @@ private fun inUse(used: Map<String, String>, logs: Logs, x: Insights?, medicines
         addAll(used.filterValues { it >= from.toString() }.keys)
         // The overview of all others is always at hand.
         add(Tool.MARKERS.key)
+        add(Tool.FULL.key)
         if (logged(LogKind.HRV)) add(Tool.CHECK.key)
         if (logged(LogKind.CUFF)) add(Tool.CUFF.key)
         if (logged(LogKind.LAB)) add(Tool.LABS.key)
         if (logged(LogKind.TEST)) add(Tool.WALKTEST.key)
+        if (logged(LogKind.ROUTE)) add(Tool.ROUTES.key)
         if (logged(LogKind.WATER)) add(Tool.WATER.key)
         if (logged(LogKind.FOOD)) add(Tool.FOOD.key)
         if (logged(LogKind.WEIGHT)) add(Tool.WEIGHT.key)
         if (logged(LogKind.MEASURE)) add(Tool.MEASURES.key)
         if (logged(LogKind.FAST)) add(Tool.FASTING.key)
         if (logged(LogKind.MOOD, LogKind.HABIT)) add(Tool.JOURNAL.key)
+        if (logged(LogKind.EXPERIMENT)) add(Tool.EXPERIMENT.key)
         if (logged(LogKind.GLUCOSE)) add(Tool.GLUCOSE.key)
         if (logged(LogKind.BREATHE)) add(Tool.BREATHE.key)
         if (logged(LogKind.STRENGTH)) add(Tool.STRENGTH.key)
@@ -371,7 +396,13 @@ private fun Front(vm: AppViewModel, x: Insights?, modifier: Modifier, scroll: an
                     Dial((s ?: 0) / 100f, SleepPurple, s?.toString() ?: "--", "Sleep", x.today.sleepMin?.let { Scores.hm(it) } ?: "No night yet") { onHealthPage("sleepreport") }
                 }
             }
+            if (Tool.FULL.key !in hidden) androidx.compose.material3.Button(onClick = { vm.hub.startFullCheck(); open(Tool.FULL.key) }, Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.MonitorHeart, null); Spacer(Modifier.width(8.dp)); Text("Collect all biomarkers")
+            }
+            LiveRouteCard(vm, open)
             StateCard(vm, x, resting, open)
+            TrialCard(vm, open)
+            remember(x, logs) { Moments.ask(x.moments, logs, java.time.Instant.ofEpochMilli(x.now).atZone(x.zone)) }?.let { MomentCard(vm, it) }
             if (Tool.WALKING.key !in hidden) WalkingCard(vm, x, open)
             if (Tool.BURN.key !in hidden) BurnCard(x, open)
             val news = remember(x, seen) { Headlines.pick(x.headlines, seen, x.date) }
@@ -386,6 +417,7 @@ private fun Front(vm: AppViewModel, x: Insights?, modifier: Modifier, scroll: an
                 if (charge) LinkRow("Charge the watch now, for about 30 minutes. At ${battery ?: vm.hub.prefs.lastBattery}% it won't last the night.", null, open, dim = true)
                 x.focus.tips.forEach { LinkRow(it.text, it.page, open, dim = true) }
             }
+            if (x.days.count { it.hasData } >= 7) BackupHint(vm, open)
             QuickLog(vm, open)
             val steps = x.today.steps
             SectionCard {
@@ -398,7 +430,8 @@ private fun Front(vm: AppViewModel, x: Insights?, modifier: Modifier, scroll: an
                     Icon(Icons.Filled.ChevronRight, "Movement", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            x.energy.lastOrNull()?.let { e ->
+            x.energy.now?.let { e ->
+                val times = rememberTimes()
                 SectionCard {
                     Row(Modifier.clickable { open("energy") }, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -407,10 +440,7 @@ private fun Front(vm: AppViewModel, x: Insights?, modifier: Modifier, scroll: an
                         }
                         Icon(Icons.Filled.ChevronRight, "Energy", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (x.energy.size > 1) {
-                        val times = rememberTimes()
-                        TimeChart(x.energy.map { it.time to it.level }, EnergyBlue, x.midnight(), x.midnight() + DayFactsBuilder.DAY_MS, "+${x.energyCharged} charged, −${x.energyDrained} used", { "${times.clock(it.first)}: ${it.second.roundToInt()}" }, dayAxis(x.midnight()), lo = 0.0, hi = 100.0, height = 110.dp, shade = asleep(x))
-                    }
+                    if (x.energy.past.size > 1) EnergyChart(x, energyWords(x, times) ?: "Shaded: asleep. Dotted: expected.", height = 110.dp)
                 }
             }
         }
@@ -430,9 +460,11 @@ private fun status(t: Tool, x: Insights?, logs: Logs, medicines: List<Medicine>)
     val today = x?.date ?: LocalDate.now()
     val zone = java.time.ZoneId.systemDefault()
     return when (t) {
+        Tool.FULL -> "All values of the watch at once"
         Tool.SIGNS -> x?.signs?.let { s -> s.level?.word ?: if (s.usual == null) "Learning, ${s.nights} of ${Baseline.MIN} nights" else "Not enough of last night to say" }
         Tool.REGULAR -> x?.let { i -> i.regular?.let { "${it.index} of 100, ${it.word.lowercase()}" } ?: "Learning, ${i.regularity.days} of ${SleepRegularity.MIN_DAYS} days" }
-        Tool.ENERGY -> x?.energy?.lastOrNull()?.let { "${it.level.roundToInt()} of 100, ${Energy.word(it.level).lowercase()}" }
+        Tool.RHYTHM -> x?.let { i -> i.windows.word(Instant.ofEpochMilli(i.now).atZone(zone).run { hour * 60 + minute }).let { (a, b) -> "$a $b" } } ?: "Daylight, last coffee and sleep"
+        Tool.ENERGY -> x?.energy?.now?.let { "${it.level.roundToInt()} of 100, ${Energy.word(it.level).lowercase()}" }
         Tool.STRESS -> x?.today?.stress?.let { "%.1f of 3, ${HeartMath.stressWord(it).lowercase()}".format(it) } ?: "Not enough samples yet today"
         Tool.MARKERS -> x?.markers?.let { m -> if (m.compared.isEmpty()) "Learning what is normal for you" else if (m.outside.isEmpty()) "All ${m.compared.size} in range" else "${m.compared.size - m.outside.size} of ${m.compared.size} in range" }
         Tool.CHECK -> x?.hrv?.let { h -> if (h.week != null) "Variability ${h.week.roundToInt()} ms, 7-day average" else if (h.mornings > 0) "Learning, ${h.mornings} of ${Baseline.MIN} mornings" else null } ?: "Heart-rate variability, breathing"
@@ -443,8 +475,9 @@ private fun status(t: Tool, x: Insights?, logs: Logs, medicines: List<Medicine>)
         Tool.FITNESS -> x?.fitness?.let { "${it.fitnessAge}, VO₂max about ${it.vo2max.roundToInt()}" } ?: "Needs your details"
         Tool.CYCLE -> logs.of(LogKind.PERIOD).takeIf { it.isNotEmpty() }?.let { l -> Cycle.of(l.map { it.time.toDay(zone) }, today).next?.let { "Next period about ${it.format(shortDay)}" } } ?: "Period calendar and prediction"
         Tool.WALKING -> x?.walking?.let { k -> if (k.walks.isEmpty()) "Pace, heart rate and trend of your walks" else "${Scores.hm(k.week.minutes)} in 7 days, ${k.week.brisk} min brisk" }
+        Tool.ROUTES -> logs.of(LogKind.ROUTE).takeIf { it.isNotEmpty() }?.let { l -> "${l.size} so far, the last one %.1f km".format(l.last().value / 1000) } ?: "Map and pace of your walks, with the phone's GPS"
         Tool.BURN -> x?.let { i -> i.burn?.let { "%,d kcal so far, ${it.average} an hour".format(it.soFar) } ?: "Needs your details" }
-        Tool.LOAD -> x?.training?.let { "${it.status}, ${it.activeMinWeek} active minutes this week" }
+        Tool.LOAD -> x?.let { "${it.training.status}, ${it.week.done} of ${it.week.goal} active minutes" }
         Tool.GUIDED -> "${Routines.all.size} workouts without equipment"
         Tool.PLANS -> logs.of(LogKind.PLAN).lastOrNull()?.let { l -> Plans.all.firstOrNull { it.id == l.extra }?.let { p -> "${p.name}: ${logs.of(LogKind.PLAN).count { it.extra == p.id }} of ${p.sessions.size} done" } } ?: "Run 5 km, strength, flexibility"
         Tool.TIMER -> "Work, rest and rounds as you like"
@@ -456,6 +489,7 @@ private fun status(t: Tool, x: Insights?, logs: Logs, medicines: List<Medicine>)
         Tool.MEASURES -> logs.of(LogKind.MEASURE).lastOrNull { it.text == "waist" }?.let { "Waist %.0f cm".format(it.value) } ?: "Waist, chest, arms and more"
         Tool.FASTING -> logs.of(LogKind.FAST).lastOrNull()?.let { "Last one %.0f hours".format(it.value / 60) } ?: "A clock for hours without food"
         Tool.JOURNAL -> logs.on(LogKind.MOOD, today, zone).lastOrNull()?.let { "Today: ${MOODS[(it.value.toInt() - 1).coerceIn(0, 4)].lowercase()}" } ?: "Mood, habits and what they do to your sleep"
+        Tool.EXPERIMENT -> Experiment.running(logs, today)?.let { e -> "${e.trial.title}, night ${(e.night(today) ?: -1) + 1} of ${e.draw.size}" } ?: "A fair test of what helps you sleep"
         Tool.MEDICINE -> medicines.filter { it.on }.sumOf { it.times.size }.let { n -> if (n == 0) "Reminders for medicines and vitamins" else "${logs.on(LogKind.MEDICINE, today, zone).size} of $n taken today" }
         Tool.GLUCOSE -> logs.latest(LogKind.GLUCOSE)?.let { glucoseText(it.value, false) } ?: "Readings from your meter"
         Tool.BREATHE -> logs.on(LogKind.BREATHE, today, zone).takeIf { it.isNotEmpty() }?.let { "%.0f min today".format(it.sumOf { e -> e.value }) } ?: "Calm down or fall asleep"
@@ -465,6 +499,7 @@ private fun status(t: Tool, x: Insights?, logs: Logs, medicines: List<Medicine>)
         Tool.CHALLENGES -> x?.challenges?.let { c -> "${c.count { it.done }} of ${c.size} done" }
         Tool.REPORT -> "Week or month, also as PDF"
         Tool.COACH -> "Should I train today? How was my week?"
+        Tool.BACKUP -> "Everything in one file, every week if you like"
     }
 }
 

@@ -63,12 +63,14 @@ import com.corewatch.companion.data.Reading
 import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.data.Readings
 import com.corewatch.companion.health.HealthConnectManager
+import com.corewatch.companion.insights.Walks
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * The Health tab. The front page is a short grid of tiles (one per measurement, each showing just its latest value);
@@ -110,7 +112,8 @@ fun HealthScreen(
 
     val todayStart = vm.todayStart()
     // Worked out again only when readings arrive or the day changes, not on every redraw.
-    val now = remember(data, todayStart) { TodayNumbers(data, todayStart) }
+    val insights by vm.insights.collectAsStateWithLifecycle()
+    val now = remember(data, todayStart, insights) { TodayNumbers(data, todayStart, insights?.walking?.walks.orEmpty()) }
     fun of(t: ReadingType) = data.of(t)
 
     val hrToday = now.heartRates
@@ -125,7 +128,9 @@ fun HealthScreen(
     val bp = data.latest(ReadingType.BLOOD_PRESSURE)
     val bpText = bp?.let { "${it.value.toInt()}/${it.value2?.toInt() ?: "--"}" }
     val kcal = summary?.calories?.toDouble() ?: now.kcal
-    val meters = summary?.distanceM?.toDouble() ?: now.meters
+    // The watch guesses the length of a step; the app knows it once a walk was recorded with GPS.
+    val stride = insights?.stride?.factor ?: 1.0
+    val meters = (summary?.distanceM?.toDouble() ?: now.meters)?.times(stride)
     val today = times.today(syncedAt, time)
     val lastSleep = now.lastSleep
     val sleepEnd = lastSleep?.let { it.endTime ?: it.time }
@@ -163,10 +168,10 @@ fun HealthScreen(
             Dim("This is the watch's own count of what moving adds. Everything you burn, hour by hour, is on the Today tab under Calories burned.")
         }
         "dist" -> Page("Distance", modifier, { page = null }) {
-            DayTotalsPage(of(ReadingType.DISTANCE), meters, today, ActivityOrange, unit = "km") { "%.2f".format(it / 1000) }
+            DayTotalsPage(of(ReadingType.DISTANCE).let { l -> if (stride == 1.0) l else l.map { it.copy(value = it.value * stride) } }, meters, today, ActivityOrange, unit = "km") { "%.2f".format(it / 1000) }
         }
         "workouts" -> Page("Workouts", modifier, { page = null }) {
-            WorkoutsCard(of(ReadingType.EXERCISE))
+            WorkoutsCard(workouts)
         }
         "hc" -> Page("Health Connect", modifier, { page = null }) {
             HealthConnectPage(vm, data, health, onRequestHealthAccess)
@@ -203,7 +208,7 @@ fun HealthScreen(
 
             HealthCard(Icons.Filled.Favorite, HeartRed, "Heart rate", heartNote(live != null, notWorn, hr, times, time), bpm?.let { "$it bpm" }) { page = "hr" }
             HealthCard(Icons.Filled.LocalFireDepartment, ActivityOrange, "Steps", today, steps?.let { "%,d steps".format(it) }) { page = "steps" }
-            val slept = ((lastSleep?.value ?: 0.0) * 60).toInt()
+            val slept = ((lastSleep?.value ?: 0.0) * 60).roundToInt()
             HealthCard(Icons.Filled.Bed, SleepPurple, "Sleep", sleepEnd?.let { times.night(it, time) }, lastSleep?.let { "%d h %02d min".format(slept / 60, slept % 60) }) { page = "sleep" }
             HealthCard(Icons.Filled.WaterDrop, OxygenBlue, "Blood oxygen", spo2?.let { times.at(it.time, time) }, spo2Text) { page = "spo2" }
             HealthCard(Icons.Filled.Bloodtype, HeartRed, "Blood pressure", bp?.let { times.at(it.time, time) }, bpText?.let { "$it mmHg" }) { page = "bp" }
@@ -274,13 +279,13 @@ fun HealthScreen(
 }
 
 /** What the front page shows from the stored readings. */
-private class TodayNumbers(data: Readings, todayStart: Long) {
+private class TodayNumbers(data: Readings, todayStart: Long, walks: List<com.corewatch.companion.insights.Walk>) {
     val heartRates = data.since(ReadingType.HEART_RATE, todayStart)
     val steps = sum(data.since(ReadingType.STEPS, todayStart))
     val kcal = sum(data.since(ReadingType.CALORIES, todayStart))
     val meters = sum(data.since(ReadingType.DISTANCE, todayStart))
     val lastSleep = data.of(ReadingType.SLEEP).lastOrNull { !it.isNap }
-    val workouts = data.of(ReadingType.EXERCISE).filter { it.workout != null }.asReversed()
+    val workouts = Walks.recordings(data, walks).asReversed()
 
     private fun sum(l: List<Reading>) = if (l.isEmpty()) null else l.sumOf { it.value }
 }
@@ -451,7 +456,7 @@ private fun HealthConnectPage(
                 Text(
                     when {
                         health.grantedCount == 0 -> "Allow access so your watch data can be written to Health Connect."
-                        !health.allGranted -> "Access granted for ${health.grantedCount} of ${health.totalCount} data types."
+                        !health.allGranted -> "Access granted for ${health.grantedCount} of ${health.totalCount} data types. Water, food, blood sugar, the morning check and walk tests can go there too, if you want."
                         else -> "Connected. Google's health apps read your data from here."
                     },
                 )
@@ -483,7 +488,7 @@ private fun HealthConnectPage(
     SectionCard {
         Text("Open your health apps", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Everything the watch measures is written to Health Connect, and Google Health reads it from there.",
+            "What the watch measures and what you write down goes to Health Connect, and Google Health reads it from there. Cycle, medicines, mood, routes and lab values never do.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -520,7 +525,7 @@ private fun HealthConnectPage(
     SectionCard {
         Text("Keep a copy", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Saves all readings as a spreadsheet file (CSV) in your Downloads folder, to keep or share with your doctor.",
+            "Saves all readings as a spreadsheet file (CSV) in your Downloads folder, to keep or share with your doctor. A copy that the app can read back is under Backup on the Today tab.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -547,7 +552,7 @@ internal fun GoalCard(title: String, value: String, unit: String, onMinus: () ->
     }
 }
 
-private fun hm(hours: Double) = "%d h %02d min".format(hours.toInt(), ((hours - hours.toInt()) * 60).toInt())
+private fun hm(hours: Double) = (hours * 60).roundToInt().let { "%d h %02d min".format(it / 60, it % 60) }
 
 @Composable
 private fun SleepGoalCard(nights: List<Reading>, goalMin: Int, setGoal: (Int) -> Unit, times: Times, now: Long) {

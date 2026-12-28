@@ -43,6 +43,7 @@ import com.corewatch.companion.ble.hexToBytesOrNull
 import com.corewatch.companion.ui.CoreWatchTheme
 import com.corewatch.companion.ui.HealthScreen
 import com.corewatch.companion.ui.WatchFaceScreen
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -54,6 +55,9 @@ class MainActivity : ComponentActivity() {
     /** The page a tapped reminder or the widget wants to open. */
     private var requestedPage by mutableStateOf<String?>(null)
 
+    /** Takes commands from a PC in debug builds, see onCreate. */
+    private var debugReceiver: android.content.BroadcastReceiver? = null
+
     private val blePermissions: Array<String> =
         if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -64,7 +68,7 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-    private val enableBtLauncher =registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    private val enableBtLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (vm.ble.isBluetoothOn) runPending()
     }
 
@@ -106,9 +110,9 @@ class MainActivity : ComponentActivity() {
         // phone's own light/dark setting (the default here would follow the phone, not this app's theme).
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(transparent), navigationBarStyle = SystemBarStyle.dark(transparent))
 
-        // Debug builds only: lets a developer send raw bytes from a PC with
+        // Debug builds and the test copy only: lets a developer send raw bytes from a PC with
         // adb shell am broadcast -a com.corewatch.DEBUG_WRITE --es char <uuid> (--es text <ascii> | --es hex <hex>)
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+        if (BuildConfig.BUILD_TYPE == "dev" || applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             val receiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: android.content.Context, i: Intent) {
                     if (i.getBooleanExtra("health_sync", false)) { vm.syncHealth(); return }
@@ -130,6 +134,26 @@ class MainActivity : ComponentActivity() {
                         window.decorView.postDelayed({ s.stop(); android.util.Log.i("CoreWatch", "chest sensor: ${s.noise()}") }, 10_000)
                         return
                     }
+                    // adb ... --es backup write|read: writes files/backup.zip, or restores from it.
+                    i.getStringExtra("backup")?.let { what ->
+                        val f = java.io.File(filesDir, "backup.zip")
+                        vm.hub.scope.launch {
+                            val t = System.currentTimeMillis()
+                            runCatching {
+                                if (what == "write") f.outputStream().use { vm.hub.writeBackup(it) }.let { "${it.readings} readings, ${it.logs} notes, ${it.days} days, ${f.length()} bytes" }
+                                else vm.hub.restore(f.inputStream().use { com.corewatch.companion.data.Backup.read(it) }, settings = true).let { "${it.readings} readings, ${it.notes} notes" }
+                            }.onSuccess { android.util.Log.i("CoreWatch", "Backup $what: $it in ${System.currentTimeMillis() - t} ms") }.onFailure { android.util.Log.e("CoreWatch", "Backup $what failed", it) }
+                        }
+                        return
+                    }
+                    // adb ... --es report doctor|month: writes that PDF into the app's cache.
+                    i.getStringExtra("report")?.let { kind ->
+                        val x = vm.insights.value ?: return
+                        val logs = vm.logs.data.value
+                        val f = if (kind == "doctor") com.corewatch.companion.report.DoctorReport.of(x, logs, vm.medicines.value).writePdf(this@MainActivity, "Why is my heart faster on some nights?\nIs my blood pressure fine?") else com.corewatch.companion.report.Report.of(x, logs, 30).writePdf(this@MainActivity)
+                        android.util.Log.i("CoreWatch", "Report: ${f.name}, ${f.length()} bytes")
+                        return
+                    }
                     // adb ... --es reminder morning|signs|battery|bedtime: shows that reminder now, to see how it looks.
                     i.getStringExtra("reminder")?.let { kind ->
                         val r = vm.hub.reminders
@@ -137,7 +161,7 @@ class MainActivity : ComponentActivity() {
                             "battery" -> r.showBattery(20)
                             "bedtime" -> r.showBedtime()
                             "move" -> vm.hub.nudges.showTest("move")
-                            "water", "weigh", "fast", "fast_done" -> vm.hub.nudges.showTest(kind)
+                            "water", "weigh", "fast", "fast_done", "coffee", "trial" -> vm.hub.nudges.showTest(kind)
                             "heart" -> vm.hub.nudges.showTest("heart")
                             "week" -> vm.hub.nudges.showWeek()
                             "alarm" -> vm.hub.nudges.ring()
@@ -151,7 +175,11 @@ class MainActivity : ComponentActivity() {
                     // face is going on, to see the island. Nothing is sent to the watch, unless you press a button in it.
                     // adb ... --ei theme 0|1|2: phone, light or dark, only until the app restarts.
                     if (i.hasExtra("theme")) { vm.themeMode.value = i.getIntExtra("theme", 0); return }
-                    if (i.hasExtra("sport")) { vm.hub.sportState.value = i.getIntExtra("sport", 0); return }
+                    if (i.hasExtra("sport")) { vm.hub.sportState.value = i.getIntExtra("sport", 0); vm.hub.routes.onSport(i.getIntExtra("sport", 0)); vm.hub.coach.onSport(i.getIntExtra("sport", 0)); return }
+                    // adb ... --es coach <routine>|skip|end: the spoken parts of a guided walk.
+                    i.getStringExtra("coach")?.let { c -> when (c) { "skip" -> vm.hub.coach.skip(); "end" -> vm.hub.coach.end(); else -> com.corewatch.companion.train.Routines.byId(c)?.let { vm.hub.coach.begin(it) } }; return }
+                    // adb ... --ei route <minutes>: a made-up walk without GPS that began that long ago and goes on.
+                    if (i.hasExtra("route")) { com.corewatch.companion.walk.MadeUpWalk.start(vm.hub, i.getIntExtra("route", 30)); return }
                     if (i.hasExtra("face")) { vm.hub.faceUploadProgress.value = i.getIntExtra("face", -1).takeIf { it in 0..100 }; return }
                     if (i.getBooleanExtra("probe", false)) { vm.ble.protocol.probe(); return }
                     // adb ... --es big 0118 [--ei days 30]: one read-only big-data request, reply in the log.
@@ -193,6 +221,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             ContextCompat.registerReceiver(this, receiver, android.content.IntentFilter("com.corewatch.DEBUG_WRITE"), ContextCompat.RECEIVER_EXPORTED)
+            debugReceiver = receiver
         }
 
         // Android 13+: the "connected to watch" notification needs permission (the app works without it).
@@ -291,6 +320,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_PAGE)?.let { requestedPage = it }
+        setIntent(intent)
         askToUnlock()
     }
 
@@ -302,13 +332,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        vm.hub.visible = true
         // The app is on screen: look for the watch once more if it is still missing.
         vm.hub.resumeLink()
+    }
+
+    override fun onStop() {
+        vm.hub.visible = false
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         vm.refreshHealth()
+        // From the notification that asks whether to join a walk that began on the watch; once, not again after turning the phone.
+        if (intent.getBooleanExtra(EXTRA_ROUTE, false)) { intent.removeExtra(EXTRA_ROUTE); vm.hub.joinWalk() }
+    }
+
+    override fun onDestroy() {
+        debugReceiver?.let(::unregisterReceiver)
+        debugReceiver = null
+        super.onDestroy()
     }
 
     companion object {
@@ -325,6 +369,9 @@ class MainActivity : ComponentActivity() {
 
         /** Intent extra: the page to open (used by reminders and the widget). */
         const val EXTRA_PAGE = "page"
+
+        /** Intent extra: true = join the walk that has begun on the watch, with its route and the spoken parts. */
+        const val EXTRA_ROUTE = "route"
 
         /** Value of [EXTRA_PAGE] for the front page of the Today tab. */
         const val PAGE_TODAY = "today"

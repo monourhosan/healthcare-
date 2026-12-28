@@ -12,6 +12,14 @@ object Stats {
         return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
     }
 
+    /** How closely two values go together (Pearson): 1 one rises with the other, 0 no connection, −1 one falls when the other rises. */
+    fun together(v: List<Pair<Double, Double>>): Double {
+        val a = v.sumOf { it.first } / v.size
+        val b = v.sumOf { it.second } / v.size
+        val spread = sqrt(v.sumOf { (it.first - a) * (it.first - a) } * v.sumOf { (it.second - b) * (it.second - b) })
+        return if (spread < 1e-9) 0.0 else v.sumOf { (it.first - a) * (it.second - b) } / spread
+    }
+
     private fun variance(v: List<Double>): Double { val m = v.average(); return v.sumOf { (it - m) * (it - m) } / (v.size - 1) }
 
     /**

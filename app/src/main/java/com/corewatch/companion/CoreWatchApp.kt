@@ -2,29 +2,48 @@ package com.corewatch.companion
 
 import android.Manifest
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.corewatch.companion.ble.ConnState
 import com.corewatch.companion.ble.FissionProtocol
+import com.corewatch.companion.ble.SyncAlarm
+import com.corewatch.companion.ble.SyncPace
 import com.corewatch.companion.ble.TodaySummary
 import com.corewatch.companion.ble.WatchBleClient
 import com.corewatch.companion.ble.WatchEvent
 import com.corewatch.companion.ble.WatchLinkService
 import com.corewatch.companion.data.AppPrefs
+import com.corewatch.companion.data.Backup
+import com.corewatch.companion.data.BackupContent
+import com.corewatch.companion.data.BackupFolder
+import com.corewatch.companion.data.BackupInfo
+import com.corewatch.companion.data.DayTotals
 import com.corewatch.companion.data.LogEntry
 import com.corewatch.companion.data.LogKind
 import com.corewatch.companion.data.LogRepository
 import com.corewatch.companion.data.Reading
 import com.corewatch.companion.data.ReadingRepository
 import com.corewatch.companion.data.ReadingType
+import com.corewatch.companion.data.StepRepair
 import com.corewatch.companion.data.WalkRepair
+import com.corewatch.companion.data.toDay
 import com.corewatch.companion.health.HealthConnectManager
+import com.corewatch.companion.health.OwnRecords
+import com.corewatch.companion.insights.CheckRun
+import com.corewatch.companion.insights.CheckStep
+import com.corewatch.companion.insights.FullCheck
 import com.corewatch.companion.insights.Goals
 import com.corewatch.companion.insights.Insights
 import com.corewatch.companion.insights.InsightsBuilder
 import com.corewatch.companion.insights.RestMode
+import com.corewatch.companion.insights.Walks
 import com.corewatch.companion.island.Island
 import com.corewatch.companion.island.IslandFeed
 import com.corewatch.companion.reminders.Nudges
@@ -109,10 +128,11 @@ class WatchHub(private val app: Application) {
             lastCompleteSync = { prefs.lastCompleteSync }, lastFullSync = { prefs.lastFullSync },
         ),
         loadAddressType = { prefs.addressType }, saveAddressType = { if (it != prefs.addressType) prefs.addressType = it },
+        longPause = { SyncAlarm.set(app) },
     )
 
     /** The bathroom scale: listened to while one of its pages is open and, when the user wants that, all the time. */
-    val scale = ScaleReader(app, ::mayUseBluetooth, ::weighed)
+    val scale = ScaleReader(app, ::mayUseBluetooth, { ble.stayAwake(20_000) }, ::weighed)
     /** Address of the user's scale, empty while none was chosen. */
     val scaleAddress = MutableStateFlow(prefs.scaleAddress)
     val scaleAlways = MutableStateFlow(prefs.scaleAlways)
@@ -157,14 +177,44 @@ class WatchHub(private val app: Application) {
 
     val healthState = MutableStateFlow(HealthState(lastSync = prefs.lastSync, autoSync = prefs.autoSync))
 
+    /** The app is on screen. */
+    var visible = false
+
+    /** What the phone says aloud during a walk. */
+    val voice = com.corewatch.companion.walk.Voice(app)
+
+    /** Leads through the fast and easy parts of a walk. */
+    val coach = com.corewatch.companion.walk.WalkCoach(app, this)
+
+    /** Records where a walk goes, with the phone's GPS. */
+    val routes = com.corewatch.companion.walk.RouteRecorder(app, this)
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages
     fun say(text: String) { _messages.tryEmit(text) }
+
+    /** A walk has begun on the watch: the phone joins in with what the user wants, its route and the spoken parts. */
+    fun joinWalk() {
+        if (prefs.walkRoute) routes.begin()
+        com.corewatch.companion.train.Routines.walk(prefs.walkHow)?.let { coach.begin(it) }
+    }
 
     /** When the watch last delivered everything it was asked for, or 0. */
     val watchSyncedAt = MutableStateFlow(prefs.lastCompleteSync)
 
     private var lastStoredHr = 0L
+
+    /** The phone may sleep between two syncs. */
+    val lightSleep = MutableStateFlow(prefs.lightSleep)
+
+    /** When the last sync ended, by the clock that also runs while the phone sleeps. 0 = none since the link came up. */
+    private var syncedAt = 0L
+
+    /** Counts up when the insights have to be worked out again because the phone slept over their time. */
+    private val woken = MutableStateFlow(0)
+
+    /** What older versions of the app stored wrongly is put right once, right after the start. */
+    private val repairs: Job
 
     init {
         scope.launch { ble.events.collect { handle(it) } }
@@ -172,17 +222,23 @@ class WatchHub(private val app: Application) {
         // Hold the link service while there is a watch to stay linked to, so the phone doesn't freeze the app when the
         // screen goes off.
         scope.launch {
-            combine(ble.state, faceUploadProgress) { s, p -> s to p }.collect { (s, p) ->
+            combine(ble.state, faceUploadProgress, lightSleep) { s, p, light -> Triple(s, p, light) }.collect { (s, p, light) ->
+                // While waiting, an alarm may be set for the next try to link.
+                if (s == ConnState.CONNECTED && light) SyncAlarm.set(app) else if (s != ConnState.WAITING) SyncAlarm.cancel(app)
+                if (s != ConnState.CONNECTED) syncedAt = 0L
                 when {
                     // Idle for a moment only (just started, or switching) when a link is wanted: leave the service alone.
                     s == ConnState.IDLE -> if (!linkWanted) WatchLinkService.stop()
                     p != null -> WatchLinkService.show(app, "Sending watch face… $p%", busy = true)
-                    s == ConnState.CONNECTED -> WatchLinkService.show(app, "Connected to ${ble.connectedName.value ?: "your watch"}", busy = true)
+                    s == ConnState.CONNECTED -> WatchLinkService.show(app, "Connected to ${ble.connectedName.value ?: "your watch"}", busy = !light)
                     s == ConnState.WAITING -> WatchLinkService.show(app, "Waiting for your watch. Tap the watch to wake it.", busy = false)
                     else -> WatchLinkService.show(app, s.label, busy = s != ConnState.BLUETOOTH_OFF)
                 }
             }
         }
+        ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) = screenOn()
+        }, IntentFilter(Intent.ACTION_SCREEN_ON), ContextCompat.RECEIVER_NOT_EXPORTED)
         // Health Connect: shortly after each batch of new readings (see handle), and every 15 minutes for the rest.
         scope.launch {
             delay(10_000)
@@ -191,12 +247,14 @@ class WatchHub(private val app: Application) {
                 delay(15 * 60_000L)
             }
         }
-        if (!prefs.walkHeartFixed) scope.launch {
-            val n = repo.remove(WalkRepair::wrong)
-            // The next sync asks for all workouts again, now with their real heart rate.
-            prefs.lastFullSync = 0L
-            prefs.walkHeartFixed = true
-            Log.i("CoreWatch", "Removed $n heart rates in workouts that were steps a minute")
+        repairs = scope.launch {
+            if (!prefs.walkHeartFixed) repairWalkHeart()
+            if (!prefs.stepTotalsFixed) repairSteps()
+        }
+        scope.launch { routes.recover() }
+        scope.launch {
+            delay(60_000)
+            while (true) { autoBackup(); delay(3_600_000L) }
         }
         refreshHealth()
         reminders.scheduleBedtime()
@@ -206,10 +264,40 @@ class WatchHub(private val app: Application) {
         IslandFeed(app, this).start()
     }
 
+    /** Takes out heart rates that were really steps a minute. Runs once: it can't tell them from the right ones that came later. */
+    private suspend fun repairWalkHeart() {
+        val n = repo.remove(WalkRepair::wrong)
+        // The next sync asks for all workouts again, now with their real heart rate.
+        prefs.lastFullSync = 0L
+        prefs.walkHeartFixed = true
+        Log.i("CoreWatch", "Removed $n heart rates in workouts that were steps a minute")
+    }
+
+    /** Puts days right in which the running step total was taken for the steps of ten minutes. Runs once. */
+    private suspend fun repairSteps() {
+        val zone = ZoneId.systemDefault()
+        var days = emptySet<LocalDate>()
+        repo.correct { d -> StepRepair.of(d, zone).let { r -> days = r.days; r.gone to r.right } }
+        // Calories and distance of days on which the watch began to count again, now that the steps are right.
+        val totals = repo.correct { d ->
+            val old = d.of(ReadingType.CALORIES) + d.of(ReadingType.DISTANCE)
+            emptyList<String>() to DayTotals.fix(old, d, zone).filterIndexed { i, r -> r !== old[i] }.map { it.copy(synced = false) }
+        }
+        if (days.isNotEmpty()) {
+            // Health Connect gets these days again (see oneTimeRepairs), and a badge for steps nobody walked goes.
+            prefs.hcStepDays += days.map { it.toString() }
+            val l = logs.data.first { it.loaded }
+            logs.delete(l.of(LogKind.BADGE).filter { it.time.toDay(zone) in days && it.extra.orEmpty().startsWith("steps-") }.map { it.id })
+        }
+        repo.markUnsynced { it.type == ReadingType.EXERCISE && Walks.real(it, repo.data.value) !== it }
+        prefs.stepTotalsFixed = true
+        Log.i("CoreWatch", "Repaired the steps of ${days.size} days and $totals day totals")
+    }
+
     private fun keepInsightsFresh() {
         val builder = InsightsBuilder()
         // The day goes on without new readings too: the energy curve falls, and at midnight a new day starts.
-        val clock = flow { while (true) { emit(Unit); delay(10 * 60_000L) } }
+        val clock = combine(flow { while (true) { emit(Unit); delay(FRESH_MS) } }, woken) { _, _ -> }
         scope.launch {
             combine(repo.data, logs.data, goals, todaySummary, clock) { d, l, g, s, _ -> Input(d, l, g, s) }.collectLatest { i ->
                 if (!i.data.loaded || !i.logs.loaded) return@collectLatest
@@ -293,6 +381,57 @@ class WatchHub(private val app: Application) {
         if (gone.isNotEmpty()) scope.launch { logs.delete(logs.data.value.of(LogKind.GUEST_WEIGHT).filter { it.text in gone }.map { it.id }) }
     }
 
+    // ---------- Backup ----------
+
+    val backups = BackupFolder(app, prefs)
+
+    suspend fun writeBackup(out: java.io.OutputStream): BackupInfo {
+        val notes = logs.data.first { it.loaded }.all
+        repo.allSaved()
+        val readings = repo.everything()
+        val days = logs.days().values.sortedBy { it.day }
+        val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+        return withContext(Dispatchers.IO) { Backup.write(out, version, System.currentTimeMillis(), readings, notes, days, prefs.forBackup()) }
+    }
+
+    private suspend fun autoBackup() {
+        if (!backups.due(System.currentTimeMillis())) return
+        ble.stayAwake(60_000)
+        withContext(Dispatchers.IO) { backups.copy(Backup.name(LocalDate.now())) { writeBackup(it) } }
+    }
+
+    /** Copies right away, for example into a folder that was just chosen. */
+    fun autoBackupSoon() { scope.launch { autoBackup() } }
+
+    class Restored(val readings: Int, val notes: Int)
+
+    /** Adds what [c] has and this phone hasn't. With [settings] its goals and settings replace the ones here. */
+    suspend fun restore(c: BackupContent, settings: Boolean): Restored {
+        // They are for what older versions stored on this phone, and would take right values out of the backup.
+        repairs.join()
+        val r = Restored(repo.addMissing(c.readings), logs.addMissing(c.logs, c.days))
+        if (settings) { prefs.fromBackup(c.settings); settingsChanged() }
+        // A copy from before a repair brings the old mistakes along.
+        repairSteps()
+        weightChanged()
+        scheduleAutoSync()
+        return r
+    }
+
+    /** Reads everything again that is kept in memory, after the settings were replaced. */
+    private fun settingsChanged() {
+        profile.value = Profile(prefs.ageYears, prefs.heightCm, prefs.weightKg)
+        sleepGoalMin.value = prefs.sleepGoalMin
+        activeSport.value = prefs.lastSport
+        people.value = prefs.people
+        scaleAlways.value = prefs.scaleAlways
+        island.set(prefs.island)
+        goalsChanged()
+        useScale()
+        reminders.scheduleBedtime()
+        nudges.schedule()
+    }
+
     // ---------- Fasting ----------
 
     data class Fast(val start: Long, val hours: Int) { val end get() = start + hours * 3_600_000L }
@@ -333,6 +472,8 @@ class WatchHub(private val app: Application) {
             is WatchEvent.SportState -> {
                 sportState.value = e.state
                 e.sport?.let { if (e.state != 0) activeSport.value = it }
+                routes.onSport(e.state)
+                coach.onSport(e.state)
             }
             is WatchEvent.Notice -> say(e.text)
             is WatchEvent.Readings -> store(e.readings)
@@ -343,6 +484,14 @@ class WatchHub(private val app: Application) {
                     if (e.full) prefs.lastFullSync = e.startedAt
                     watchSyncedAt.value = e.startedAt
                 }
+                syncedAt = SystemClock.elapsedRealtime()
+                syncs.value++
+                // All work with the new values is done now, so that the phone can go back to sleep.
+                ble.stayAwake(20_000)
+                if (lightSleep.value) SyncAlarm.set(app)
+                scale.refresh()
+                scheduleAutoSync(1_000)
+                scope.launch { autoBackup() }
                 if (morning?.isActive != true) morning = scope.launch { morningNotice() }
                 nudges.onSynced()
             }
@@ -363,11 +512,22 @@ class WatchHub(private val app: Application) {
                 else -> faceUploadProgress.value = e.percent
             }
             is WatchEvent.Summary -> {
-                todaySummary.value = e.summary
+                todaySummary.value = whole(e.summary)
                 e.summary.battery?.let { battery.value = it }
                 e.summary.heartRate?.let { liveHeartRate.value = it }
             }
         }
+    }
+
+    /** The watch's totals of today, with what a restart of the watch made it forget. */
+    private fun whole(s: TodaySummary): TodaySummary {
+        val zone = ZoneId.systemDefault()
+        val start = s.day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val data = repo.data.value
+        val (kcal, metres) = DayTotals.fix(
+            listOf(Reading("", ReadingType.CALORIES, start, s.calories.toDouble()), Reading("", ReadingType.DISTANCE, start, s.distanceM.toDouble())), data, zone,
+        )
+        return s.copy(steps = maxOf(s.steps, data.since(ReadingType.STEPS, start).sumOf { it.value }.toInt()), calories = kcal.value.toInt(), distanceM = metres.value.toInt())
     }
 
     private var morning: Job? = null
@@ -376,8 +536,10 @@ class WatchHub(private val app: Application) {
     private suspend fun morningNotice() {
         // The body signs have to know the night that just arrived. When working them out fails, the summary comes without them.
         val x = withTimeoutOrNull(15_000) { insights.filterNotNull().first { it.now >= lastChange } }
-        val nights = repo.data.value.of(ReadingType.SLEEP)
-        withContext(Dispatchers.Default) { reminders.onSynced(nights, x?.signs, resting, ::analyse) }
+        val data = repo.data.value
+        withContext(Dispatchers.Default) {
+            reminders.onSynced(data.of(ReadingType.SLEEP), { t -> data.since(ReadingType.STEPS, t).sumOf { it.value }.toInt() }, x?.signs, resting, ::analyse)
+        }
     }
 
     /** Rest mode is on: the user is ill, and everything that asks for movement waits. */
@@ -431,6 +593,102 @@ class WatchHub(private val app: Application) {
         }
     }
 
+    // ---------- Everything the watch knows, with one press ----------
+
+    /** The full check that is going on or was the last one; null until the first since the app started. */
+    val fullCheck = MutableStateFlow<CheckRun?>(null)
+    private var checking: Job? = null
+
+    /** Counts the syncs that came to an end. */
+    private val syncs = MutableStateFlow(0)
+
+    /** Reads all there is, and then waits for the measurements that the watch makes next. */
+    fun startFullCheck() {
+        if (checking?.isActive == true) return
+        val start = System.currentTimeMillis()
+        fun at(s: CheckStep, next: Long = 0L) { fullCheck.value = CheckRun(start, s, next) }
+        checking = scope.launch {
+            if (prefs.watchAddress.isEmpty()) return@launch at(CheckStep.NO_WATCH)
+            at(CheckStep.LINKING)
+            if (ble.state.value != ConnState.CONNECTED) { if (linkWanted) resumeLink() else connect() }
+            val s = withTimeoutOrNull(60_000) { ble.state.first { it == ConnState.CONNECTED || it == ConnState.BLUETOOTH_OFF } }
+            if (s == ConnState.BLUETOOTH_OFF) return@launch at(CheckStep.BLUETOOTH_OFF)
+            if (s == null) return@launch at(CheckStep.NO_ANSWER)
+            at(CheckStep.READING)
+            if (!readWatch()) return@launch at(CheckStep.NO_ANSWER)
+            while (!FullCheck.complete(repo.data.value, start)) {
+                val now = System.currentTimeMillis()
+                if (now - start > FullCheck.LIMIT_MS) return@launch at(if (worn.value == false) CheckStep.NOT_WORN else CheckStep.PARTLY)
+                val next = FullCheck.next(now)
+                at(CheckStep.MEASURING, next)
+                // An ordinary sync may bring them first.
+                if (withTimeoutOrNull(next - now) { repo.data.first { FullCheck.complete(it, start) } } == null) readWatch()
+            }
+            at(CheckStep.DONE)
+        }
+    }
+
+    /** One whole sync. Asks again until it begins, because the watch may still be busy with linking or with another one. */
+    private suspend fun readWatch(): Boolean {
+        val before = syncs.value
+        return withTimeoutOrNull(60_000) {
+            while (syncs.value == before) {
+                ble.stayAwake()
+                ble.requestSync()
+                withTimeoutOrNull(3_000) { syncs.first { it != before } }
+            }
+            true
+        } ?: false
+    }
+
+    // ---------- The phone sleeps between two syncs ----------
+
+    /** Turned off by the app itself, because this phone woke up far too late several times. */
+    val sleepRefused get() = !prefs.lightSleep && prefs.lateSyncs >= SyncPace.LATE_LIMIT
+
+    fun setLightSleep(on: Boolean) {
+        prefs.lateSyncs = 0
+        prefs.lightSleep = on
+        lightSleep.value = on
+    }
+
+    /** The alarm for the next sync. */
+    fun onSyncAlarm() {
+        when (ble.state.value) {
+            ConnState.CONNECTED -> Unit
+            ConnState.WAITING -> { ble.tryNow(); return }
+            // Android had ended the app, and the alarm has just started it again.
+            ConnState.IDLE -> { resumeLink(); return }
+            else -> return
+        }
+        if (!lightSleep.value) return
+        checkLate()
+        // In case this sync never ends. When it does, the next alarm is counted from there.
+        SyncAlarm.set(app)
+        ble.requestSync()
+    }
+
+    /** Somebody looks at the phone: what stood still while it slept is brought up to date. */
+    private fun screenOn() {
+        if (ble.state.value == ConnState.CONNECTED && SystemClock.elapsedRealtime() - syncedAt > SyncPace.DAY_MS / 2) {
+            checkLate()
+            ble.requestSync()
+        }
+        val x = insights.value ?: return
+        if (System.currentTimeMillis() - x.now > FRESH_MS) woken.value++
+    }
+
+    /** Some phones put the alarms of apps off for hours to save power. There the app keeps the phone awake after all. */
+    private fun checkLate() {
+        val now = SystemClock.elapsedRealtime()
+        if (!lightSleep.value || syncedAt == 0L || now - syncedAt < SyncPace.TOO_LONG_MS) return
+        prefs.lateSyncs = SyncPace.late(prefs.lateSyncs, prefs.lateSyncAt, System.currentTimeMillis())
+        prefs.lateSyncAt = System.currentTimeMillis()
+        Log.w("CoreWatch", "The last sync was ${(now - syncedAt) / 60_000} minutes ago, though the watch was linked")
+        syncedAt = now
+        if (prefs.lateSyncs >= SyncPace.LATE_LIMIT) { prefs.lightSleep = false; lightSleep.value = false }
+    }
+
     // ---------- Sleep report ----------
 
     fun analyse(night: Reading): SleepReport? =
@@ -471,12 +729,12 @@ class WatchHub(private val app: Application) {
 
     private var autoSyncJob: Job? = null
 
-    /** Syncs to Health Connect 20 s after the last batch of readings (a watch sync sends several batches). */
-    private fun scheduleAutoSync() {
+    /** Syncs to Health Connect when a sync of the watch is over, or 20 s after the last batch of readings that came without one. */
+    private fun scheduleAutoSync(pause: Long = 20_000) {
         if (!prefs.autoSync) return
         autoSyncJob?.cancel()
         autoSyncJob = scope.launch {
-            delay(20_000)
+            delay(pause)
             syncHealth(silent = true)
         }
     }
@@ -496,9 +754,9 @@ class WatchHub(private val app: Application) {
                 repo.allSaved()
                 val data = repo.data.value
                 val pending = data.all.filterNot { it.synced }
-                val written = if (pending.isEmpty()) emptySet() else withContext(Dispatchers.IO) { health.sync(pending, data.all, ::sleepNotes) }
+                val written = if (pending.isEmpty()) emptySet() else withContext(Dispatchers.IO) { health.sync(pending, data.all, ::sleepNotes) { Walks.real(it, data) } }
                 repo.markSynced(data.all.filter { it.id in written })
-                val weights = syncWeights()
+                val weights = syncWeights() + syncOwn()
                 val now = System.currentTimeMillis()
                 prefs.lastSync = now
                 healthState.update { it.copy(lastSync = now) }
@@ -540,6 +798,21 @@ class WatchHub(private val app: Application) {
         return fresh.size
     }
 
+    /** The same for what else the user writes down or measures with the phone: water, food, cuff, blood sugar, morning check, walk test. */
+    private suspend fun syncOwn(): Int {
+        val l = logs.data.value.takeIf { it.loaded } ?: return 0
+        val now = OwnRecords.KINDS.keys.flatMap(l::of).associateBy(OwnRecords::key)
+        val before = prefs.hcLogs
+        val fresh = now.filterKeys { it !in before }.values
+        val ids = now.values.map { it.id }.toSet()
+        // An entry that was only changed is written over, not removed.
+        val gone = before.filter { it !in now && OwnRecords.idOf(it) !in ids }
+        if (fresh.isEmpty() && gone.isEmpty()) return 0
+        val done = withContext(Dispatchers.IO) { health.syncOwn(fresh, gone.mapNotNull { k -> OwnRecords.kindOf(k)?.let { it to OwnRecords.idOf(k) } }.groupBy({ it.first }, { it.second })) }
+        prefs.hcLogs = now.filterValues { it.kind in done }.keys + before.filter { OwnRecords.kindOf(it) !in done }
+        return fresh.count { it.kind in done }
+    }
+
     /** Corrections of what earlier versions wrote to Health Connect. Each runs once. */
     private suspend fun oneTimeRepairs() {
         if (!prefs.hcLayoutV2Done) {
@@ -563,11 +836,26 @@ class WatchHub(private val app: Application) {
                 repo.markUnsynced { r -> r.type == ReadingType.HEART_RATE && works.any { (a, b) -> r.time in a until b } }
             }.onSuccess { prefs.hcWalkHeartDone = true }
         }
+        val stepDays = prefs.hcStepDays
+        if (stepDays.isNotEmpty()) {
+            val zone = ZoneId.systemDefault()
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    stepDays.map(LocalDate::parse).forEach { d -> health.deleteOwnSteps(d.atStartOfDay(zone).toInstant(), d.plusDays(1).atStartOfDay(zone).toInstant()) }
+                }
+                repo.markUnsynced { it.type == ReadingType.STEPS && it.time.toDay(zone).toString() in stepDays }
+            }.onSuccess { prefs.hcStepDays = emptySet() }
+        }
         if (!prefs.stepsCleanupDone) {
             // Step records of early test builds had wrong values: remove them before writing the corrected ones.
             runCatching {
                 withContext(Dispatchers.IO) { health.deleteOwnSteps(Instant.now().minus(Duration.ofDays(8)), Instant.now()) }
             }.onSuccess { prefs.stepsCleanupDone = true }
         }
+    }
+
+    private companion object {
+        /** The day goes on without new readings, so insights older than this are worked out again. */
+        const val FRESH_MS = 10 * 60_000L
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -175,9 +176,10 @@ internal fun <T> Choices(options: List<T>, selected: T?, label: (T) -> String, o
 @Composable
 internal fun BarRow(name: String, value: String, share: Float, color: Color, explain: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(name, Modifier.weight(1f))
-            Text(value, fontWeight = FontWeight.SemiBold)
+            // A long value takes a second line and leaves room for the name.
+            Text(value, Modifier.widthIn(max = 200.dp), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
         }
         Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             if (share > 0f) Box(Modifier.fillMaxWidth(share.coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background(color))
@@ -276,14 +278,15 @@ private fun Modifier.touch(onPick: (Float) -> Unit) = this
 
 /**
  * A line over time. Touching it shows the value at that place in the line above the chart. Where there was no sample for
- * longer than [gap] the line is broken, instead of inventing values. [band] is a range of values drawn behind the line.
+ * longer than [gap] the line is broken, instead of inventing values. [band] is a range of values drawn behind the line, and
+ * [ahead] goes on dotted with what is expected.
  */
 @Composable
 internal fun TimeChart(
     points: List<Pair<Long, Double>>, color: Color, from: Long, to: Long, title: String, read: (Pair<Long, Double>) -> String,
     x: List<Pair<Long, String>>, y: (Double) -> String = { "%.0f".format(it) }, lo: Double? = null, hi: Double? = null,
     gap: Long = 45 * 60_000L, height: Dp = 170.dp, dots: Boolean = false, line: Double? = null, shade: List<LongRange> = emptyList(),
-    band: ClosedFloatingPointRange<Double>? = null,
+    band: ClosedFloatingPointRange<Double>? = null, ahead: List<Pair<Long, Double>> = emptyList(),
 ) {
     var at by remember(points) { mutableStateOf<Float?>(null) }
     val m = rememberTextMeasurer()
@@ -294,7 +297,7 @@ internal fun TimeChart(
     val shadeColor = MaterialTheme.colorScheme.surfaceVariant
     val span = (to - from).coerceAtLeast(1)
     var plot by remember { mutableStateOf(1f) }
-    val picked = at?.let { f -> val t = from + (f / plot * span).toLong(); points.minByOrNull { abs(it.first - t) } }
+    val picked = at?.let { f -> val t = from + (f / plot * span).toLong(); (points + ahead).minByOrNull { abs(it.first - t) } }
     Text(picked?.let(read) ?: title, fontSize = 13.sp, color = if (picked != null) ink else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (picked != null) FontWeight.SemiBold else null)
     Canvas(Modifier.fillMaxWidth().height(height).semantics { contentDescription = "Chart. $title" }.touch { at = it }) {
         val values = points.map { it.second } + listOfNotNull(line, band?.start, band?.endInclusive)
@@ -318,6 +321,11 @@ internal fun TimeChart(
             if (dots || alone) drawCircle(color, 3.dp.toPx(), o)
         }
         drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        if (ahead.isNotEmpty()) {
+            val next = Path()
+            (points.takeLast(1) + ahead).forEachIndexed { i, p -> if (i == 0) next.moveTo(px(p.first), a.y(p.second)) else next.lineTo(px(p.first), a.y(p.second)) }
+            drawPath(next, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))))
+        }
         picked?.let { p ->
             val o = Offset(px(p.first), a.y(p.second))
             drawLine(ink.copy(alpha = 0.4f), Offset(o.x, a.top), Offset(o.x, a.bottom), 1.dp.toPx())

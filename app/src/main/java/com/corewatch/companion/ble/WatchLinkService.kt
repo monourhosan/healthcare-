@@ -20,8 +20,8 @@ import com.corewatch.companion.R
  * Keeps the app running while it is linked to the watch or waiting for it. Without it, some phones (Oppo / Realme /
  * OnePlus "Hans" power manager, and similar on other brands) freeze the app the moment the screen turns off, which
  * stops syncing and cuts watch-face uploads short. The Bluetooth work itself stays in [WatchBleClient]; this service
- * only holds a notification, and a wake lock while the watch is linked or being searched for (the regular sync runs on a
- * timer that stands still while the phone sleeps). While it only waits for the watch, the phone may sleep.
+ * only holds a notification, and a wake lock while the watch is being searched for or gets a watch face. While the app waits
+ * for the watch, and between two syncs (see [SyncAlarm]), the phone may sleep.
  */
 class WatchLinkService : Service() {
 

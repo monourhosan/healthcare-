@@ -30,13 +30,16 @@ flowchart TD
 | How ready am I today? | Sleep, heart rate, yesterday's effort | One word: Rest, Easy, Steady or Push |
 | Did I sleep well? | Length, stages and regular bedtimes | A score out of 100, with tips |
 | Do I move enough? | Steps, walks and workouts | Active minutes and the next small goal |
+| What helps me sleep? | Your own nights, with and without a habit | An honest answer after four weeks |
 | How much energy do I burn? | Steps, weight and heart rate | Calories for every hour |
 | Is my weight changing? | Scale and tape measure | A trend, with estimated body fat |
+| What does the watch know right now? | Everything it has measured | All values on one page, with one tap |
 | Is something unusual? | Night heart rate | An early notice to take it easy |
 
 ## Good to know
 
 - **Private:** no account and no ads. The app itself has no internet access.
+- **Safe:** a backup keeps your whole history in one file.
 - **Works with:** Android 10 or newer, the XINJI-C1 / CORE C1 watch, and Bluetooth scales made for the OKOK International app.
 - **Not a medical device:** many values are estimates. If you feel unwell, ask a doctor.
 

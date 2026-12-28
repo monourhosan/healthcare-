@@ -19,5 +19,9 @@ object Sports {
     private val WALKS = setOf(0, 11, 12, 30, 31, 38)
     fun isWalk(code: Int): Boolean = code in WALKS
 
+    /** Strength, waist, cross, CrossFit, functional and core training. */
+    private val STRONG = setOf(23, 50, 53, 55, 56, 86)
+    fun isStrength(code: Int): Boolean = code in STRONG
+
     fun name(code: Int): String = names[code] ?: "Workout (type $code)"
 }

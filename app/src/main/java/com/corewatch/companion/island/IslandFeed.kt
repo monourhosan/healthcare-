@@ -45,7 +45,7 @@ class IslandFeed(private val app: Application, private val hub: WatchHub) {
         val sport = hub.activeSport.value
         fun control(state: Int): () -> Unit = { hub.ble.protocol.controlSport(sport, state) }
         return IslandMessage(
-            ID_WORKOUT, IslandKind.WORKOUT, Sports.name(sport), listOfNotNull(if (paused) "Paused" else null, time, rate?.let { "${it.value.toInt()} bpm at ${timeOf(it.time)}" }).joinToString(" · ").ifEmpty { "Recording on the watch" },
+            ID_WORKOUT, IslandKind.WORKOUT, Sports.name(sport), listOfNotNull(if (paused) "Paused" else null, time, hub.routes.live.value?.takeIf { it.metres >= 10 }?.let { "%.2f km".format(it.metres / 1000) }, rate?.let { "${it.value.toInt()} bpm at ${timeOf(it.time)}" }).joinToString(" · ").ifEmpty { "Recording on the watch" },
             listOf(if (paused) "Resume" to control(3) else "Pause" to control(2), "End" to control(0)),
             short = if (paused) "Paused" else time ?: "Active", lasts = 8_000L,
         ) { open("workout") }

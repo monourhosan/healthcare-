@@ -26,7 +26,8 @@ class Challenge(val name: String, val text: String, val have: Double, val goal: 
 
 object Progress {
 
-    fun records(days: List<DayFacts>, data: Readings, zone: ZoneId): List<Record> {
+    /** With [walks] the distances are the ones measured with GPS where there are any. */
+    fun records(days: List<DayFacts>, data: Readings, zone: ZoneId, walks: List<Walk> = emptyList()): List<Record> {
         val out = mutableListOf<Record>()
         fun best(name: String, pick: (DayFacts) -> Int?, format: (Int) -> String, lowest: Boolean = false) {
             val with = days.mapNotNull { d -> pick(d)?.takeIf { it > 0 }?.let { d.date to it } }
@@ -40,7 +41,7 @@ object Progress {
         best("Longest night", { it.sleepMin }, { Scores.hm(it) })
         best("Best sleep score", { it.sleepScore }, { "$it" })
         best("Lowest resting heart rate", { it.restingHr }, { "$it bpm" }, lowest = true)
-        val w = data.of(ReadingType.EXERCISE).filter { it.workout != null }
+        val w = Walks.recordings(data, walks)
         w.maxByOrNull { it.value }?.let { out += Record("Longest workout", Scores.hm(it.value.roundToInt()), it.time.toDay(zone)) }
         w.filter { it.workout!!.meters > 0 }.maxByOrNull { it.workout!!.meters }?.let { out += Record("Longest distance in a workout", "%.2f km".format(it.workout!!.meters / 1000.0), it.time.toDay(zone)) }
         w.filter { it.workout!!.meters >= 1000 }.minByOrNull { it.value / it.workout!!.meters }?.let { out += Record("Fastest average pace", pace(it), it.time.toDay(zone)) }

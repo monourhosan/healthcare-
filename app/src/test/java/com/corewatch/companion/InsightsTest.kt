@@ -14,7 +14,6 @@ import com.corewatch.companion.insights.Coach
 import com.corewatch.companion.insights.Cycle
 import com.corewatch.companion.insights.DayFacts
 import com.corewatch.companion.insights.DayFactsBuilder
-import com.corewatch.companion.insights.Energy
 import com.corewatch.companion.insights.Goals
 import com.corewatch.companion.insights.HeartMath
 import com.corewatch.companion.insights.InsightsBuilder
@@ -135,6 +134,13 @@ class InsightsTest {
         assertTrue("old values are not shown as current", Scores.vitals(days.dropLast(4), today).isEmpty())
     }
 
+    @Test fun `with very uneven nights a short one still stands out`() {
+        val nights = listOf(330, 560, 420, 610, 350, 540, 470, 600, 340, 580, 450, 620).mapIndexed { i, m -> day(12 - i, DayFacts("", sleepMin = m)) }
+        val v = Scores.vitals(nights + day(0, DayFacts("", sleepMin = 270)), today).single { it.name == "Sleep" }
+        assertEquals("two hours to each side are enough", 4.0, v.usual!!.let { it.endInclusive - it.start }, 1e-9)
+        assertEquals("Lower than usual", v.status)
+    }
+
     @Test fun `the plan for tonight adds what was missed, within limits`() {
         val week = (6 downTo 0).map { day(it, DayFacts("", sleepMin = 420)) }
         val p = Scores.sleepPlan(week, today, 480, 7 * 60)
@@ -159,18 +165,6 @@ class InsightsTest {
         assertNull(HeartMath.usualRest(emptyList()))
         assertEquals(68, HeartMath.usualRest(listOf(67, 68, 70, 69, 66, 68, 48)))
         assertEquals("only the last two weeks", 60, HeartMath.usualRest(List(30) { 90 } + List(14) { 60 }))
-    }
-
-    @Test fun `energy fills in sleep and empties by day`() {
-        val from = ms(today.minusDays(1), 22)
-        val sleep = night(today, 23, 7)
-        val c = Energy.curve(emptyList(), listOf(sleep), 60, man, from, ms(today, 22), 480)
-        val bed = c.first { it.time >= sleep.time }.level
-        val up = c.last { it.time <= sleep.endTime!! }.level
-        assertTrue(up > bed + 50)
-        assertTrue(c.last().level < up - 40)
-        assertTrue(c.all { it.level in 5.0..100.0 })
-        assertTrue(c.first { it.time >= sleep.time }.asleep && !c.last().asleep)
     }
 
     // ---- days ----
@@ -232,7 +226,9 @@ class InsightsTest {
         assertTrue(x.readiness!!.score in 1..100)
         assertNotNull(x.fitness)
         assertEquals("On track", x.training.status)
-        assertTrue(x.energy.isNotEmpty() && x.energy.first().time >= ms(today, 0))
+        assertTrue(x.energy.past.isNotEmpty() && x.energy.past.first().time >= ms(today, 0))
+        assertEquals("the usual time to get up counts until the user picks one", 7 * 60, x.sleepPlan.wakeMinute)
+        assertEquals("expected until bedtime", x.sleepPlan.bedMinute / 10 * 10, java.time.Instant.ofEpochMilli(x.energy.ahead.last().time).atZone(zone).run { hour * 60 + minute })
         assertTrue(x.focus.tips.none { it.page == "profile" })
         assertEquals(35, x.streaks.first { it.name == "Sleep goal" }.best)
         Coach.QUESTIONS.indices.forEach { assertTrue(Coach.answer(it, x).isNotBlank()) }

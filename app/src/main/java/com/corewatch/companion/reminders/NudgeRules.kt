@@ -28,9 +28,14 @@ data class NudgeSettings(
     /** Start the daily fast. */
     val fast: Boolean = false,
     val fastMinute: Int = 20 * 60,
+    /** The last coffee that doesn't cost sleep. The time follows tonight's bedtime, see insights.DayWindows. */
+    val coffee: Boolean = false,
+    val coffeeMinute: Int = 14 * 60,
+    /** What today's draw of the running experiment asks for, -1 when none is running. */
+    val trialMinute: Int = -1,
 )
 
-enum class NudgeKind { ALARM, MEDICINE, WATER, WEEK, WEIGH, FAST }
+enum class NudgeKind { ALARM, MEDICINE, WATER, WEEK, WEIGH, FAST, COFFEE, TRIAL }
 
 /** Something that happens at [minute] of the day, on the days in [days] (bit 0 = Monday). */
 data class ClockEvent(val kind: NudgeKind, val minute: Int, val id: String? = null, val days: Int = 0b1111111)
@@ -40,6 +45,8 @@ object NudgeRules {
     const val DAY_FROM = 9
     const val DAY_UNTIL = 21
     private const val MOVE_STEPS = 250
+    const val MOVE_FROM_MINUTE = 40
+    private const val COFFEE_BEFORE = 30
 
     fun events(s: NudgeSettings, medicines: List<Medicine>): List<ClockEvent> = buildList {
         if (s.alarm && s.alarmDays != 0) add(ClockEvent(NudgeKind.ALARM, s.alarmMinute, days = s.alarmDays))
@@ -48,6 +55,8 @@ object NudgeRules {
         if (s.week) add(ClockEvent(NudgeKind.WEEK, DAY_FROM * 60, days = 1 shl (DayOfWeek.MONDAY.value - 1)))
         if (s.weigh && s.weighDays != 0) add(ClockEvent(NudgeKind.WEIGH, s.weighMinute, days = s.weighDays))
         if (s.fast) add(ClockEvent(NudgeKind.FAST, s.fastMinute))
+        if (s.coffee) add(ClockEvent(NudgeKind.COFFEE, Math.floorMod(s.coffeeMinute - COFFEE_BEFORE, 1440)))
+        if (s.trialMinute >= 0) add(ClockEvent(NudgeKind.TRIAL, s.trialMinute))
     }
 
     private fun ClockEvent.on(d: LocalDate) = days and (1 shl (d.dayOfWeek.value - 1)) != 0
@@ -69,9 +78,12 @@ object NudgeRules {
     fun dueAt(events: List<ClockEvent>, at: ZonedDateTime): List<ClockEvent> =
         events.filter { it.on(at.toLocalDate()) && it.minute == at.hour * 60 + at.minute }
 
-    /** Fitbit's rule: 250 steps in every hour of the day. Asked near the end of the hour, once per hour, and not in rest mode. */
+    /**
+     * Fitbit's rule: 250 steps in every hour of the day. Asked near the end of the hour, once per hour, and not in rest mode.
+     * The last 20 minutes, because the syncs of a sleeping phone can be 18 minutes apart (see ble.SyncPace).
+     */
     fun moveDue(now: ZonedDateTime, stepsThisHour: Int, worn: Boolean?, workout: Boolean, lastShown: String?, resting: Boolean = false): Boolean =
-        !resting && now.hour in DAY_FROM until DAY_UNTIL && now.minute >= 45 && stepsThisHour < MOVE_STEPS && worn == true && !workout && lastShown != hourKey(now)
+        !resting && now.hour in DAY_FROM until DAY_UNTIL && now.minute >= MOVE_FROM_MINUTE && stepsThisHour < MOVE_STEPS && worn == true && !workout && lastShown != hourKey(now)
 
     fun hourKey(t: ZonedDateTime) = "${t.toLocalDate()}T${t.hour}"
 

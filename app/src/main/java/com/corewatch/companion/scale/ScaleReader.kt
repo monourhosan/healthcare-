@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +23,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * [ScaleFrame]), so this neither disturbs the link to the watch nor the scale's own app. Used on the main thread only.
  */
 @SuppressLint("MissingPermission") // Checked by [mayScan] before every scan.
-class ScaleReader(private val context: Context, private val mayScan: () -> Boolean, private val onWeighed: (ScaleStep.Done, Long) -> Unit) {
+class ScaleReader(
+    private val context: Context, private val mayScan: () -> Boolean, /** Keeps the phone awake for a moment. */ private val stayAwake: () -> Unit, private val onWeighed: (ScaleStep.Done, Long) -> Unit,
+) {
     /** A scale that isn't the user's own yet, with what it shows. */
     data class Found(val address: String, val kg: Double)
 
@@ -50,6 +53,9 @@ class ScaleReader(private val context: Context, private val mayScan: () -> Boole
     private var mode = Mode.OFF
     /** The scan that runs now was started for an open page, so it hears every scale. */
     private var forPage = false
+    /** When this scan began, and how long it should run before a new one, by the clock that also runs while the phone sleeps. */
+    private var startedAt = 0L
+    private var period = RESTART_MS
 
     val pageOpen get() = pages > 0
 
@@ -108,7 +114,11 @@ class ScaleReader(private val context: Context, private val mayScan: () -> Boole
         val filter = if (pages > 0) null else listOf(ScanFilter.Builder().setDeviceAddress(own).build())
         val settings = ScanSettings.Builder().setScanMode(if (want == Mode.FAST) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_LOW_POWER).build()
         runCatching { scanner.startScan(filter, settings, callback) }
-            .onSuccess { mode = want; forPage = pages > 0; handler.postDelayed(again, if (want == Mode.QUIET || pages > 0) RESTART_MS else ScaleSession.QUIET_MS) }
+            .onSuccess {
+                mode = want; forPage = pages > 0
+                startedAt = SystemClock.elapsedRealtime(); period = if (want == Mode.QUIET || pages > 0) RESTART_MS else ScaleSession.QUIET_MS
+                handler.postDelayed(again, period)
+            }
             .onFailure { Log.w(TAG, "Can't listen for the scale: ${it.message}"); trouble.value = Trouble.FAILED }
     }
 
@@ -121,6 +131,9 @@ class ScaleReader(private val context: Context, private val mayScan: () -> Boole
 
     /** Android slows down a scan that runs for half an hour, so a new one is started before that. */
     private val again = Runnable { restart() }
+
+    /** [again] stands still while the phone sleeps. So whenever the phone is awake for the watch, a scan that is too old is renewed. */
+    fun refresh() { if (mode != Mode.OFF && SystemClock.elapsedRealtime() - startedAt >= period) restart() }
 
     private val empty = Runnable { live.value = null }
 
@@ -150,6 +163,7 @@ class ScaleReader(private val context: Context, private val mayScan: () -> Boole
         if (f.encrypted) { trouble.value = Trouble.SCRAMBLED; return }
         val first = now - heardAt > ScaleSession.QUIET_MS
         heardAt = now
+        stayAwake()
         if (first) Log.i(TAG, "The scale is awake")
         val step = session.on(f, now)
         when (step) {

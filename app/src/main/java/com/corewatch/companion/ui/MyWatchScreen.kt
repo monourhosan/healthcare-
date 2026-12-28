@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -78,6 +79,7 @@ import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.face.FacePreviews
 import com.corewatch.companion.face.MarketFaces
 import com.corewatch.companion.face.rememberFacePreview
+import com.corewatch.companion.insights.Walks
 import kotlinx.coroutines.delay
 
 internal class SettingRow(
@@ -116,6 +118,7 @@ fun MyWatchScreen(
         "workout" -> Page("Workout", modifier, { page = null }) { WorkoutPage(vm) }
         "reminders" -> Page("Reminders and alarm", modifier, { page = null }) { RemindersPage(vm) }
         "appearance" -> Page("Appearance", modifier, { page = null }) { AppearancePage(vm) }
+        "backup" -> Page("Backup", modifier, { page = null }) { BackupPage(vm) }
         "general" -> Page("General", modifier, { page = null }, scroll = false) {
             DeviceScreen(vm = vm, withBluetooth = withBluetooth, showTitle = false)
         }
@@ -182,7 +185,9 @@ private fun Home(
     val remind = SettingRow("Reminders and alarm", remindersOn.joinToString().replaceFirstChar { it.uppercase() }.ifEmpty { "Off" }, Icons.Filled.Notifications, BadgeGold) { open("reminders") }
     val look = SettingRow("Appearance", when (mode) { 1 -> "Light"; 2 -> "Dark"; else -> "Follows the phone" }, Icons.Filled.Brightness6, Color(0xFF0A84FF)) { open("appearance") }
     val general = SettingRow("General", "Connection, device info and packet log", Icons.Filled.Settings, Color(0xFF8E8E93)) { open("general") }
-    val groups = listOf(listOf(clock, find, workout), listOf(health, remind, look, general))
+    val saved by vm.hub.backups.state.collectAsStateWithLifecycle()
+    val backup = SettingRow("Backup", if (saved.folder != null) "Every week, into ${saved.folder}" else if (saved.last > 0) "Last one: ${times.day(saved.last)}" else "Your history in one file", Icons.Filled.Save, FoodGreen) { open("backup") }
+    val groups = listOf(listOf(clock, find, workout), listOf(health, remind, look, backup, general))
 
     Column(
         modifier
@@ -514,5 +519,6 @@ private fun WorkoutPage(vm: AppViewModel) {
         onRefresh = vm::refreshWorkoutState,
         onFind = vm::findWatch,
     )
-    WorkoutsCard(readings.of(ReadingType.EXERCISE))
+    val x by vm.insights.collectAsStateWithLifecycle()
+    WorkoutsCard(remember(readings, x) { Walks.recordings(readings, x?.walking?.walks.orEmpty()).asReversed() })
 }

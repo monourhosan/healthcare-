@@ -19,6 +19,8 @@ import com.corewatch.companion.face.FaceData
 import com.corewatch.companion.face.FaceElement
 import com.corewatch.companion.face.FacePreviews
 import com.corewatch.companion.face.FaceColour
+import com.corewatch.companion.train.Routine
+import com.corewatch.companion.train.Routines
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import com.corewatch.companion.face.MarketFaces
@@ -67,6 +69,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val activeSport get() = hub.activeSport
 
     fun startWorkout(sport: Int) { prefs.lastSport = sport; activeSport.value = sport; ble.protocol.controlSport(sport, 1) }
+
+    /** Walks are recorded with the phone's GPS too, and a voice tells every kilometre. */
+    val walkRoute = MutableStateFlow(prefs.walkRoute)
+    val walkVoice = MutableStateFlow(prefs.walkVoice)
+    fun setWalkRoute(on: Boolean) { prefs.walkRoute = on; walkRoute.value = on }
+    fun setWalkVoice(on: Boolean) { prefs.walkVoice = on; walkVoice.value = on }
+
+    /** The id of the guided walk that the next one is, empty for the user's own pace. */
+    val walkHow = MutableStateFlow(prefs.walkHow)
+    fun setWalkHow(id: String) { prefs.walkHow = id; walkHow.value = id }
+
+    /** An outdoor walk: on the watch when it is there, with its route, and with the voice when [r] has parts. */
+    fun startWalk(r: Routine? = Routines.walk(prefs.walkHow), planId: String? = null, session: Int = 0, onWatch: Boolean = true) {
+        if (onWatch && ble.state.value == com.corewatch.companion.ble.ConnState.CONNECTED && (sportState.value ?: 0) == 0) startWorkout(r?.sport ?: OUTDOOR_WALK)
+        if (prefs.walkRoute) hub.routes.begin()
+        if (r != null) hub.coach.begin(r, planId, session)
+    }
+
+    /** Ends all of it. Returns the id of the route when one was kept. */
+    fun stopWalk(): String? {
+        if ((sportState.value ?: 0) != 0) stopWorkout()
+        hub.coach.end()
+        return hub.routes.finish()
+    }
+
     fun pauseWorkout() = ble.protocol.controlSport(activeSport.value, 2)
     fun resumeWorkout() = ble.protocol.controlSport(activeSport.value, 3)
     fun stopWorkout() = ble.protocol.controlSport(activeSport.value, 0)
@@ -155,7 +182,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setHiddenTools(s: Set<String>) { prefs.hiddenTools = s; hiddenTools.value = s }
 
     val nudges = MutableStateFlow(prefs.nudges)
-    fun setNudges(s: NudgeSettings) { prefs.nudges = s; nudges.value = s; hub.nudges.schedule() }
+    /** The times of the last coffee and of the experiment aren't the user's to set, they follow the bedtime. */
+    fun setNudges(s: NudgeSettings) { prefs.nudges = prefs.nudges.let { s.copy(coffeeMinute = it.coffeeMinute, trialMinute = it.trialMinute) }; nudges.value = prefs.nudges; hub.nudges.schedule() }
 
     val sleepGoalMin get() = hub.sleepGoalMin
     fun setSleepGoalMin(v: Int) {
@@ -167,16 +195,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Reminders ----------
 
-    data class ReminderSettings(val morning: Boolean, val battery: Boolean, val bedtime: Boolean, val wakeMinute: Int, val signs: Boolean = true, val minorSigns: Boolean = false)
+    data class ReminderSettings(val morning: Boolean, val battery: Boolean, val bedtime: Boolean, val wakeMinute: Int, /** Chosen by the user, and not the usual time of the last weeks. */ val wakeFixed: Boolean, val signs: Boolean = true, val minorSigns: Boolean = false)
 
-    private fun readReminders() = ReminderSettings(prefs.remindMorning, prefs.remindBattery, prefs.remindBedtime, prefs.wakeMinute, prefs.remindSigns, prefs.remindMinor)
+    private fun readReminders() = ReminderSettings(prefs.remindMorning, prefs.remindBattery, prefs.remindBedtime, prefs.wakeMinute, prefs.wakeFixed, prefs.remindSigns, prefs.remindMinor)
     private val _reminders = MutableStateFlow(readReminders())
     val reminders: StateFlow<ReminderSettings> = _reminders.asStateFlow()
 
     fun setReminders(s: ReminderSettings) {
         prefs.remindMorning = s.morning; prefs.remindBattery = s.battery; prefs.remindBedtime = s.bedtime
         prefs.remindSigns = s.signs; prefs.remindMinor = s.minorSigns
-        prefs.wakeMinute = Math.floorMod(s.wakeMinute, 1440)
+        prefs.wakeMinute = Math.floorMod(s.wakeMinute, 1440); prefs.wakeFixed = s.wakeFixed
         _reminders.value = readReminders()
         hub.goalsChanged()
         hub.reminders.scheduleBedtime()
@@ -193,6 +221,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Faces installed from the app, newest first. */
     val myFaces get() = hub.myFaces
     fun removeMyFace(name: String) = hub.setMyFaces(myFaces.value.filter { it != name })
+
+    // ---------- Backup ----------
+
+    /** What is going on right now, null = nothing. */
+    val backupWork = MutableStateFlow<String?>(null)
+
+    /** A backup file that was opened and waits for the user to say yes. */
+    val openedBackup = MutableStateFlow<com.corewatch.companion.data.BackupContent?>(null)
+
+    // On the hub's scope: it has to finish also when the screen is closed.
+    private fun backupJob(text: String, failed: String, job: suspend () -> Unit) {
+        if (backupWork.value != null) return
+        backupWork.value = text
+        hub.scope.launch {
+            runCatching { job() }.onFailure { android.util.Log.w("CoreWatch", failed, it); say("$failed: ${it.message}") }
+            backupWork.value = null
+        }
+    }
+
+    fun saveBackup(to: Uri) = backupJob("Saving…", "The backup failed") {
+        val out = getApplication<Application>().contentResolver.openOutputStream(to) ?: throw java.io.IOException("the file can't be written")
+        val i = hub.writeBackup(out)
+        hub.backups.saved(auto = false)
+        say("Saved %,d readings and %,d notes".format(i.readings, i.logs))
+    }
+
+    fun openBackup(from: Uri) = backupJob("Opening…", "Couldn't open it") {
+        openedBackup.value = withContext(Dispatchers.IO) {
+            val input = getApplication<Application>().contentResolver.openInputStream(from) ?: throw java.io.IOException("the file can't be read")
+            input.use(com.corewatch.companion.data.Backup::read)
+        }
+    }
+
+    fun restoreBackup(c: com.corewatch.companion.data.BackupContent, settings: Boolean) {
+        openedBackup.value = null
+        backupJob("Bringing it back…", "That failed") {
+            val r = hub.restore(c, settings)
+            if (settings) readSettings()
+            say(if (r.readings + r.notes == 0) "Nothing was missing" else "Added %,d readings and %,d notes".format(r.readings, r.notes))
+        }
+    }
+
+    fun setBackupFolder(tree: Uri) {
+        runCatching { hub.backups.choose(tree) }.onSuccess { hub.autoBackupSoon() }.onFailure { say("This folder can't be used: ${it.message}") }
+    }
+
+    /** All settings that this class keeps, again from storage. */
+    private fun readSettings() {
+        themeMode.value = prefs.themeMode; twelveHour.value = prefs.twelveHour; stepGoal.value = prefs.stepGoal
+        kcalGoal.value = prefs.kcalGoal; weightGoal.value = prefs.weightGoal; glucoseMg.value = prefs.glucoseMg
+        medicines.value = prefs.medicines; habits.value = prefs.habits; toolsUsed.value = prefs.toolsUsed; hiddenTools.value = prefs.hiddenTools
+        nudges.value = prefs.nudges; walkRoute.value = prefs.walkRoute; walkVoice.value = prefs.walkVoice; walkHow.value = prefs.walkHow; favoriteFaces.value = prefs.favoriteFaces; _reminders.value = readReminders()
+    }
 
     // ---------- Export ----------
 
@@ -593,6 +674,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun todayStart(): Long = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     private companion object {
+        /** The watch's number for "Outdoor walking". */
+        const val OUTDOOR_WALK = 11
+
         /** The pages that a new user finds on the Today tab. */
         val STARTERS = listOf("walking", "burn", "signs", "vitals", "regular", "plan", "load", "workouts", "journal", "water", "trends", "calendar", "coach")
     }

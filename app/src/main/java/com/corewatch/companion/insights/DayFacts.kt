@@ -77,6 +77,8 @@ data class DayFacts(
     /** From the morning check with the phone on the chest: variability in ms, and breaths a minute. */
     val hrv: Double? = null,
     val breaths: Double? = null,
+    /** The longest time awake without steps, in minutes. */
+    val stillMax: Int? = null,
 ) {
     /** Average heart rate for every 1,000 steps, for days with the watch on most of the time. */
     val perStep: Double? get() = hrMean?.let { h -> sureSteps?.takeIf { it >= 1000 }?.let { h / it * 1000 } }
@@ -111,9 +113,9 @@ class DayFactsBuilder {
         private set
 
     /** [walks] are all walks up to [now]. [liveSteps] is today's total straight from the watch, which is ahead of the 10-minute counts. */
-    fun build(data: Readings, body: Body, sleepGoalMin: Int, zone: ZoneId, now: Long, walks: List<Walk> = Walks.find(data, body, now), liveSteps: Int = 0): List<DayFacts> {
+    fun build(data: Readings, body: Body, sleepGoalMin: Int, zone: ZoneId, now: Long, walks: List<Walk> = Walks.find(data, body, now), liveSteps: Int = 0, stride: Stride? = null): List<DayFacts> {
         val today = now.toDay(zone)
-        val stepM = Walks.stepMeters(data, body)
+        val stepM = Walks.stepMeters(data, body, stride)
         val walked = walks.groupBy { it.start.toDay(zone) }
         val burned = HashMap<LocalDate, DayBurn>()
         val by = { t: ReadingType -> data.of(t).filter { it.time <= now }.groupBy { it.time.toDay(zone) } }
@@ -123,7 +125,7 @@ class DayFactsBuilder {
         val dist = by(ReadingType.DISTANCE)
         val o2 = by(ReadingType.SPO2)
         val bp = by(ReadingType.BLOOD_PRESSURE)
-        val ex = by(ReadingType.EXERCISE)
+        val ex = Walks.recordings(data).filter { it.time <= now }.groupBy { it.time.toDay(zone) }
         val cadence = by(ReadingType.CADENCE)
         val rest = by(ReadingType.RESTING_HEART_RATE)
         val sleep = data.of(ReadingType.SLEEP).groupBy { (it.endTime ?: it.time).toDay(zone) }
@@ -145,7 +147,7 @@ class DayFactsBuilder {
             val spans = whole.filterNot { s -> asleep(nights, s.time) }
             // The night that begins today is stored under tomorrow, and it isn't awake either.
             mean(sleep[d.plusDays(1)].orEmpty().let { next -> spans.filterNot { asleep(next, it.time) } }, 300.0)?.let { awake[d] = it }
-            val workouts = ex[d].orEmpty().filter { it.workout != null }
+            val workouts = ex[d].orEmpty()
             val stepList = steps[d].orEmpty()
             // A night that began before midnight has samples in the day before too.
             val nightEnd = night?.let { it.endTime ?: it.time } ?: 0L
@@ -166,7 +168,7 @@ class DayFactsBuilder {
             DayFacts(
                 day = d.toString(),
                 steps = stepCount,
-                meters = dist[d].orEmpty().sumOf { it.value }.toInt(),
+                meters = (dist[d].orEmpty().sumOf { it.value } * (stride?.factor ?: 1.0)).toInt(),
                 kcal = kcal[d].orEmpty().sumOf { it.value }.toInt(),
                 hrAvg = samples.takeIf { it.size >= 3 }?.map { it.second }?.average()?.roundToInt(),
                 hrMin = samples.minOfOrNull { it.second }?.toInt(),
@@ -203,6 +205,7 @@ class DayFactsBuilder {
                 hrMean = mean(whole, 600.0)?.let { (it * 10).roundToInt() / 10.0 },
                 dip = awake[d.minusDays(1)]?.let { a -> inNight.takeIf { it.size >= 5 }?.average()?.let { n -> ((1 - n / a) * 1000).roundToInt() / 10.0 } },
                 walkDrop = dayWalks.lastOrNull { it.drop != null }?.drop,
+                stillMax = Still.longest(stepList, samples.map { it.first }, nights + sleep[d.plusDays(1)].orEmpty(), dayStart, dayEnd),
             )
         }.also { burns = burned }
     }

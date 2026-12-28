@@ -22,6 +22,15 @@ object Timer {
     /** Seconds from the start until step [index] begins. */
     fun startOf(steps: List<Step>, index: Int): Int = steps.take(index.coerceAtLeast(0)).sumOf { it.seconds }
 
+    /** What the voice says when step [index] of a walk or run begins. */
+    fun cue(steps: List<Step>, index: Int): String {
+        val s = steps[index]
+        val rounds = steps.count { !it.rest }
+        val n = steps.take(index + 1).count { !it.rest }
+        val time = listOfNotNull((s.seconds / 60).takeIf { it > 0 }?.let { "$it ${if (it == 1) "minute" else "minutes"}" }, (s.seconds % 60).takeIf { it > 0 }?.let { "$it seconds" }).joinToString(" ")
+        return listOfNotNull("${s.name}, $time.", if (s.rest || rounds == 1) null else if (n == rounds) "The last one." else "Number $n of $rounds.", s.hint.takeIf { it.isNotEmpty() }?.let { "$it." }).joinToString(" ")
+    }
+
     fun intervals(work: Int, rest: Int, rounds: Int): List<Step> = buildList {
         add(Step("Get ready", 10, rest = true))
         repeat(rounds) { r ->
@@ -86,6 +95,9 @@ object Routines {
         Routine("hiit", "HIIT", "Cardio", "Hard", 104, circuit(3, 30, 15, jacks, squat, climber, knees, "Burpees" to "Step back instead of jumping to make it easier")),
         Routine("yoga", "Yoga flow", "Stretch", "Medium", 22, flow(60, "Mountain pose" to "Stand tall, breathe", "Forward fold" to "Soft knees", "Downward dog" to "Hips high, press the floor away", "Low lunge left" to "Back knee down", "Low lunge right" to "Back knee down", "Warrior two left" to "Arms wide, look forward", "Warrior two right" to "Arms wide, look forward", "Cobra" to "Lift your chest, elbows close", "Child's pose" to "Rest", "Tree pose left" to "Foot below or above the knee", "Tree pose right" to "Foot below or above the knee", "Lying rest" to "Close your eyes")),
     )
+
+    /** A walk with parts by its id, null for a walk at one's own pace. */
+    fun walk(id: String): Routine? = all.firstOrNull { it.id == id && it.group == "Walk" }
 
     fun byId(id: String) = all.firstOrNull { it.id == id } ?: Plans.all.flatMap { it.sessions }.firstOrNull { it.id == id }
 }

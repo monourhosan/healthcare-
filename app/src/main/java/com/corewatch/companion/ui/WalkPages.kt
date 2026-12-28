@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Hiking
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.corewatch.companion.train.Routines
 import com.corewatch.companion.AppViewModel
 import com.corewatch.companion.ble.ConnState
 import com.corewatch.companion.data.LogKind
@@ -42,24 +44,45 @@ import kotlin.math.roundToInt
 
 // Walking, and the calories burned through the day.
 
-private const val OUTDOOR_WALK = 11
-
 /** What the body burns without moving. Grey, because it is there whatever one does. */
 private val LivingGrey = Color(0xFF9A9AA0)
 private fun km(meters: Int) = "%.1f km".format(meters / 1000.0)
 
-/** Starts and stops an outdoor walk on the watch, so it measures heart rate and steps every minute. */
+/**
+ * Starts and stops an outdoor walk on the watch, so it measures heart rate and steps every minute, its route on the phone,
+ * and the spoken parts. With [choose] the user can pick how to walk.
+ */
 @Composable
-internal fun StartWalk(vm: AppViewModel) {
+internal fun StartWalk(vm: AppViewModel, open: (String) -> Unit = {}, choose: Boolean = false) {
     val link by vm.ble.state.collectAsStateWithLifecycle()
     val sport by vm.sportState.collectAsStateWithLifecycle()
+    val live by vm.hub.routes.live.collectAsStateWithLifecycle()
+    val coach by vm.hub.coach.live.collectAsStateWithLifecycle()
+    val wanted by vm.walkRoute.collectAsStateWithLifecycle()
+    val how by vm.walkHow.collectAsStateWithLifecycle()
+    val parts = remember(how) { Routines.walk(how) }
+    val route = wanted && rememberRouteProblem(vm) == null
+    val running = (sport ?: 0) != 0
+    if (choose && coach == null) HowToWalk(vm)
     when {
-        link != ConnState.CONNECTED -> Dim("The watch isn't connected. You can start \"Outdoor walking\" on the watch itself.")
-        (sport ?: 0) != 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
+        live != null || coach != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (live == null) { if (running) "The watch is recording." else "The phone leads you. Nothing is recorded." } else if (running) "The watch and the phone are recording." else "The phone is recording.", Modifier.weight(1f))
+            OutlinedButton(onClick = { vm.stopWalk()?.let { open("route:$it") } }) { Text("Stop") }
+        }
+        running -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (sport == 2) "The recording is paused." else "The watch is recording.", Modifier.weight(1f))
             OutlinedButton(onClick = vm::stopWorkout) { Text("Stop") }
         }
-        else -> Button(onClick = { vm.startWorkout(OUTDOOR_WALK) }, Modifier.fillMaxWidth()) { Text("Start a walk") }
+        link != ConnState.CONNECTED -> {
+            Dim("The watch isn't connected. You can start \"Outdoor walking\" on the watch itself.")
+            if (route || choose && parts != null) OutlinedButton(onClick = { vm.startWalk() }) { Text(if (route) "Record with the phone only" else "Start with the phone only") }
+        }
+        else -> Button(onClick = { vm.startWalk() }, Modifier.fillMaxWidth()) { Text(if (parts != null) "Start: ${parts.name.lowercase()}" else if (route) "Start a walk with its route" else "Start a walk") }
+    }
+    // Joining in when the walk was started on the watch.
+    if (running) {
+        if (route && live == null) TextButton(onClick = vm.hub.routes::begin) { Text("Record the route too") }
+        if (choose && parts != null && coach == null) TextButton(onClick = { vm.hub.coach.begin(parts) }) { Text("Start the parts now") }
     }
 }
 
@@ -111,7 +134,7 @@ internal fun WalkingCard(vm: AppViewModel, x: Insights, open: (String) -> Unit) 
         if (today.isNotEmpty()) Text("Today: ${Scores.hm(today.sumOf { it.minutes })}, ${km(today.sumOf { it.meters })}.")
         heartLine(k)?.let { Text(it) }
         Dim(k.advice)
-        StartWalk(vm)
+        StartWalk(vm, open)
     }
 }
 
@@ -201,6 +224,7 @@ internal fun BurnPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) {
 internal fun WalkingPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) {
     val k = x.walking
     val times = rememberTimes()
+    LiveRouteCard(vm, open)
     SectionCard {
         Text("Last 7 days", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(Scores.hm(k.week.minutes), fontSize = 40.sp, fontWeight = FontWeight.Bold)
@@ -210,7 +234,8 @@ internal fun WalkingPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) 
             Stat(if (k.week.days == 1) "day" else "days", "${k.week.days}")
             Stat("the week before", Scores.hm(k.before.minutes))
         }
-        StartWalk(vm)
+        StartWalk(vm, open, choose = true)
+        RouteSwitches(vm)
     }
     SectionCard {
         Title("Next step")
@@ -244,6 +269,7 @@ internal fun WalkingPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) 
             }
         }
     }
+    PacedWalksCard(vm)
     SectionCard {
         Title("Day by day")
         WalkDays(x)
@@ -257,9 +283,9 @@ internal fun WalkingPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) 
         if (k.walks.isEmpty()) Text("None yet. A walk counts from ${Walks.SHORTEST} minutes on.")
         k.walks.asReversed().take(20).forEachIndexed { i, w ->
             if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            WalkRow(w, times.full(w.start)) { open("workout:${w.id}") }
+            WalkRow(w, times.full(w.start)) { open(if (w.id != null) "workout:${w.id}" else "route:${w.route}") }
         }
-        if (k.walks.any { it.id == null }) Dim("Walks without a heart rate were found in your steps. When you start them on the watch, it measures your heart every minute.")
+        if (k.walks.any { it.id == null && it.route == null }) Dim("Walks without a heart rate were found in your steps. When you start them on the watch, it measures your heart every minute.")
     }
     if (k.walks.size >= 3) SectionCard {
         Title("Your best")
@@ -269,19 +295,22 @@ internal fun WalkingPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) 
         EntryRow("Farthest walk", times.day(farthest.start), km(farthest.meters), null)
         k.walks.filter { it.pulse != null && it.minutes >= 30 }.maxByOrNull { it.cadence ?: 0 }?.let { EntryRow("Fastest walk of 30 minutes or more", times.day(it.start), "${it.cadence} steps/min", null) }
     }
+    StrideCard(x.stride)
     TextButton(onClick = { open("trends:WALKING") }) { Text("Longer trend") }
+    TextButton(onClick = { open("routes") }) { Text("Your routes") }
     TextButton(onClick = { open("walktest") }) { Text("Walk test: measure your VO₂max") }
     Dim("After a brisk stretch, stand still for two minutes before you end the recording. Then the app also sees how fast your heart calms down.")
-    Dim("The watch has no GPS. Distance is your steps times a step length that it takes from your height, so it can be off by some percent, and more on a day with short steps.")
 }
 
 @Composable
 private fun WalkRow(w: Walk, title: String, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().then(if (w.id != null) Modifier.clickable(onClick = onOpen) else Modifier).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    val more = w.id != null || w.route != null
+    Row(Modifier.fillMaxWidth().then(if (more) Modifier.clickable(onClick = onOpen) else Modifier).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title)
             Dim(listOfNotNull(Scores.hm(w.minutes), km(w.meters), w.cadence?.let { "$it steps/min" }, w.pulse?.let { "$it bpm" }, w.kcal?.let { "$it kcal" }).joinToString(" · "))
         }
-        if (w.id != null) Icon(Icons.Filled.ChevronRight, "Open", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (w.route != null) Icon(Icons.Filled.Map, "With a route", Modifier.padding(horizontal = 8.dp), tint = ActivityOrange)
+        if (more) Icon(Icons.Filled.ChevronRight, "Open", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

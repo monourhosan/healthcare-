@@ -25,10 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.corewatch.companion.data.Reading
 
-/** Workouts the watch recorded, newest first. [workouts] are EXERCISE readings. */
+/** Workouts the watch recorded, newest first. [sorted] are EXERCISE readings with their workout. */
 @Composable
-fun WorkoutsCard(workouts: List<Reading>) {
-    val sorted = workouts.filter { it.workout != null }.sortedByDescending { it.time }
+fun WorkoutsCard(sorted: List<Reading>) {
     var showAll by rememberSaveable { mutableStateOf(false) }
     val times = rememberTimes()
     val shown = if (showAll) sorted else sorted.take(3)

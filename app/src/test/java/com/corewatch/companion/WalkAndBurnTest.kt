@@ -121,6 +121,23 @@ class WalkAndBurnTest {
         assertTrue(Walks.find(data(walk(ms(today, 9), 300, { 90 }, { if (it < 6) 105 else 0 })), body, ms(today, 21)).isEmpty())
     }
 
+    @Test fun `a forgotten recording ends with the last steps, everywhere`() {
+        val nine = ms(today, 9)
+        val left = walk(nine, 300, { 90 }, { if (it < 25) 105 else 0 })
+        val d = data(left, walk(ms(today, 18), 60, cadence = { if (it > 55) 0 else 110 }), listOf(work(ms(today, 20), 50, sport = 23)))
+        val (a, b, c) = Walks.recordings(d)
+        assertEquals(25.0, a.value, 0.0)
+        assertEquals(nine + 25 * min, a.endTime)
+        assertEquals("standing around for four minutes at the end is normal", 60.0, b.value, 0.0)
+        assertEquals("the gym has no steps", 50.0, c.value, 0.0)
+        val x = InsightsBuilder().build(d, Logs(emptyList()), emptyMap(), Goals(body), null, ms(today, 22), zone)
+        assertEquals(25 + 60 + 50, x.today.workoutMin)
+        assertEquals("1 h 00 min", x.records.first { it.name == "Longest workout" }.value)
+        // Without single minutes: hours with hardly a step were forgotten too, a slow long walk was not.
+        assertEquals(9.0, Walks.real(work(nine, 300, 900), Readings(emptyList())).value, 0.01)
+        assertEquals(180.0, Walks.real(work(nine, 180, 9000), Readings(emptyList())).value, 0.0)
+    }
+
     @Test fun `walks are also found in the steps, but never twice`() {
         val found = Walks.find(data(steps(ms(today, 8), 200, 1050, 1080, 700, 90, 0, 650)), body, ms(today, 21))
         assertEquals("one walk of three slices; the last slice alone is too short", 1, found.size)

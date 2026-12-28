@@ -1,5 +1,6 @@
 package com.corewatch.companion.insights
 
+import com.corewatch.companion.data.Reading
 import kotlin.math.roundToInt
 
 /**
@@ -43,5 +44,34 @@ object Wear {
     fun pace(times: List<Long>, n: Int = 200): Int? {
         val gaps = times.takeLast(n).zipWithNext { a, b -> (b - a) / 60_000.0 }.filter { it > 0 }
         return if (gaps.size < 5) null else Stats.median(gaps)!!.roundToInt()
+    }
+}
+
+/** Long sitting: the longest time awake without steps. */
+object Still {
+    private const val SLOT = 10 * 60_000L
+
+    /** Fewer steps than this in ten minutes are moves at the desk and no break. */
+    private const val BREAK = 20
+
+    /** Less waking time than this with the watch on (in slots, six hours) says little about a day. */
+    private const val KNOWN = 36
+
+    /** In minutes, null when too little of the day is known. [steps] are counts of ten minutes, [pulse] the moments with a heart-rate sample. */
+    fun longest(steps: List<Reading>, pulse: List<Long>, nights: List<Reading>, from: Long, until: Long): Int? {
+        val worn = Wear.spans(pulse)
+        val count = HashMap<Long, Double>()
+        steps.forEach { count.merge(it.time / SLOT, it.value, Double::plus) }
+        var run = 0
+        var best = 0
+        var known = 0
+        for (slot in from / SLOT until until / SLOT) {
+            val middle = slot * SLOT + SLOT / 2
+            val on = worn.any { (a, b) -> middle in a..b } && !DayFactsBuilder.asleep(nights, middle)
+            if (on) known++
+            run = if (on && (count[slot] ?: 0.0) < BREAK) run + 1 else 0
+            best = maxOf(best, run)
+        }
+        return if (known < KNOWN) null else best * 10
     }
 }

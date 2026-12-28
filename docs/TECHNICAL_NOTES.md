@@ -18,6 +18,28 @@ new chat. Start a new chat with: *"Read docs/TECHNICAL_NOTES.md and continue"*.
 
 ---
 
+## Status (28 Dec 2026)
+
+**28 Dec: backup, routes, spoken walks, your day, experiments, doctor report, and a phone that may sleep (version 2.1).** HEALTH_PLAN 2.1 to 2.3, 3.1, 3.5, 3.6, 4.1, 4.2, 5.3 (writing only) and 5.4.
+- **The phone sleeps between two syncs.** The app used to hold a wake lock all the time while the watch was linked. Now `SyncAlarm` wakes the phone 10 minutes after the last sync, 30 minutes between 0 and 6 o'clock; Android may add three quarters of that.
+  - `SyncPace` holds the times and has no Android code. `WatchBleClient.stayAwake()` holds the lock "CoreWatch:talk" for 15 s after everything from or to the watch, 1 s for live heart rate, 60 s for a new link. "CoreWatch:link" is held only while the app searches, connects or sends a face.
+  - More than 75 minutes since the last sync counts as too late. Three of them, each within a week of the one before, and the app turns the setting off by itself (My Watch > General > Let the phone sleep). The settings `light_sleep`, `late_syncs` and `late_sync_at` are not in the backup: they belong to one phone.
+  - **Everything that runs on a timer stands still while the phone sleeps.** So the alarm also ends a long pause between two tries to link (`tryNow`), brings the link back when Android had ended the app, and each sync renews a scale scan that is too old (`ScaleReader.refresh`). "Time to move" looks at the last 20 minutes of the hour, because syncs can be 18 minutes apart. New code with a `delay` or `postDelayed` has to ask itself the same question.
+- **Full check** (`insights/FullCheck.kt`, `WatchHub.startFullCheck`, `FullCheckPage`): one button on the Today tab links the watch if needed, syncs, and then syncs again 45 s after each full ten minutes until heart rate, SpO2 and blood pressure were all measured after the tap (three tries at most, about 30 minutes). The watch has no command for measuring at once, and a short workout would only give a heart rate and leave a false workout in the history. Tried with the watch: all three were there at the first try, 45 s after the mark.
+- **Backup** (`data/Backup.kt`, `BackupFolder`, `BackupPage`): a zip with `info.json`, `readings.jsonl`, `notes.jsonl`, `days.jsonl`, `settings.jsonl`, not encrypted. By hand, or every week into a folder the user chose; the last 4 stay. Bringing one back only adds what is missing. Settings come from a fixed list (`BackupSettings`). `backup_pending` names a half-written weekly file. A restore waits for the one-time repairs.
+- **Routes** (`walk/RouteRecorder.kt`, `insights/Route.kt`, `RoutePages`): the phone's GPS while a walk is recorded, pace on every kilometre, and the user's own step length from a walk of a kilometre or more with watch and phone together. Each position goes into a file at once, so an interrupted walk is kept.
+- **Spoken walks** (`walk/WalkCoach.kt`, `Voice.kt`, `train/Paced.kt`): fast and easy parts with voice and vibration, phone locked. Vibrates as an alarm, because Android drops other vibrations in the background.
+- **Your day** (`insights/DayWindows.kt`, `Energy.kt`, `RhythmPage`): 24-hour dial with daylight, last coffee, wind-down and sleep, and the energy curve (two-process model, checked against [Ingre 2014](https://doi.org/10.1371/journal.pone.0108679)). Page, reminders and dial share one sleep plan.
+- **Experiments** (`insights/Experiment.kt`): 14 pairs of nights drawn by lot, a day begins at 5 AM, exact sign-flip test, no verdict below 8 pairs that count. The page says before the start what can be found at all: standard deviation x 3 x sqrt(2/14).
+- **Moments** (`insights/Moments.kt`): 30 minutes or more, the whole stretch 12 bpm and each sample 6 bpm above the median of quiet awake samples; needs 200 samples; one question a day, from 18:00 until noon.
+- **Doctor report** (`report/DoctorReport.kt`): two pages, the last 7 days next to the usual range (8 of 10 days, from 7 days on). No scores of the app and no blood pressure from the wrist.
+- **Long view** (`insights/LongView.kt`) and strength days. **Own entries** (water, food, cuff, blood sugar, morning check, walk test) go to Health Connect (`health/OwnRecords.kt`), when the user allows the new permissions.
+- **Corrected:** the watch's running total was sometimes stored as the steps of ten minutes (`ble/StepTotals.kt`; stored days are repaired once and sent to Health Connect again); calories and distance of days on which the watch began to count again (`DayTotals.fix`); forgotten recordings count with their real length (`Walks.real`); a crash of the day page; the morning summary came while the night was still going on (the watch reports a sleep stage only when it is over, up to 66 minutes); Health Connect ignored corrected readings.
+- **Month report:** the columns "Before" and "Change" only show when there is an earlier month, and a table that goes on over the page has its heading again (`Sheet.table`).
+- **Numbers in use:** notifications 11 to 13 (`Reminders`), 31 to 42 (`Nudges`), 51 and 52 (routes), 53 (coach); alarm codes 21 to 24 (`Nudges`), 25 (`SyncAlarm`). New `LogKind`s `FEELING`, `ROUTE`, `EXPERIMENT` (id `<trial>;<night>`), `MOMENT` (id `moment-<from>`): never rename.
+- **Adding a page:** an entry in `enum class Tool` (or the key in `PAGES`) in `ui/TodayScreen.kt`, a branch in `when (page)`, a line in `status()` and in `inUse()`.
+- **Checked:** 272 unit tests; about 50 pages opened in the minified test copy on the phone, 40 looked at in light and 17 in dark. **Not tested:** real GPS, voice and vibration on a real walk, a night with the sleeping phone, the new Health Connect permissions, the weekly backup into a real folder.
+
 ## Status (25 Dec 2026)
 
 **25 Dec: "The watch doesn't answer" (in version 2.0).** An app update cut the link, and the watch came back only two hours and two watch restarts later. The link code hadn't changed in that update; the install itself was the trigger.
@@ -328,7 +350,7 @@ right one is the battery; steps, heart rate, seconds, kcal). The moon ring and t
 - **Not tested:** the start after a phone restart (Realme/Oppo phones may also need "Auto launch" allowed for the app),
   a whole night with the new version, and a real low-battery warning. The three notifications themselves were shown with
   the debug broadcast.
-- **Known cost:** while the watch is linked the app holds a wake lock, as before, because the 5-minute sync timer stands
+- **Known cost (gone since 2.1):** while the watch is linked the app holds a wake lock, as before, because the 5-minute sync timer stands
   still when the phone sleeps. An alarm instead of the timer could replace it; that needs a test over night.
 
 **22 Dec: sleep report in Health Connect.** Each night's `SleepSessionRecord` now has title `Sleep <score>/100 - <title>` and notes (summary, per-factor verdicts, top 3 tips) from `SleepAnalysis` (`WatchHub.sleepNotes`, passed to `HealthConnectManager.sync`). Health Connect has no sleep-score field, so title/notes is the only place. One-time rewrite of earlier nights via `AppPrefs.hcSleepReportV2Done` (same clientRecordId, newer version). Whether Google Health displays the notes is up to that app.
@@ -536,7 +558,11 @@ $env:JAVA_HOME="$HOME\jdk-21"; .\gradlew.bat assembleDebug -q --console=plain
 
 - **JDK:** Microsoft OpenJDK 21, unpacked to `jdk-21` in the user folder on 25 Dec (the earlier one in Program Files is gone). Two Gradle runs at
   the same time in this folder break each other. `--configuration-cache --build-cache` makes builds much faster.
-- **Tests:** `.\gradlew.bat testDebugUnitTest` (merge rules, days report, sync range, worn or not, times, sleep score, reminder rules, all scores, body signs, headlines, timers, foods, the scale and body values, when the island shows). They run on
+- **Test copy** next to the real app: `.\gradlew.bat assembleDev` ("Core Health Dev", `com.corewatch.companion.dev`). It touches neither the user's data nor the watch link. `-PminDev` sends it through the minifier like the release build: do this before a release that stores or reads new classes. The debug broadcasts work in both forms, `run-as` only without `-PminDev`.
+- **Pages as pictures on the PC,** without a phone: `.\gradlew.bat testDevUnitTest -Pscreens --tests '*Screens*'`, see `app/src/screens` for the environment variables. `RealDataTest` runs only with `CORE_HEALTH_BACKUP`.
+- "Unresolved reference" for a whole package or a `NoSuchMethodError` in a test comes from old compiled classes: `:app:compileDevKotlin --rerun` or `:app:compileDevUnitTestKotlin --rerun`.
+- With little free memory build one minified version at a time: two together took ten minutes.
+- **Tests:** `.\gradlew.bat testDevUnitTest` (merge rules, days report, sync range, worn or not, times, sleep score, reminder rules, all scores, body signs, headlines, timers, foods, the scale and body values, when the island shows). They run on
   the PC. Never run `connectedAndroidTest` on the user's phone: it uninstalls the app and deletes the readings.
 - **For everyday use install the release build:** `.\gradlew.bat assembleRelease`, then
   `app\build\outputs\apk\release\app-release.apk`. It is minified (about 4.5 MB instead of 62 MB) and much faster. It is signed with this PC's
@@ -576,6 +602,7 @@ $env:JAVA_HOME="$HOME\jdk-21"; .\gradlew.bat assembleDebug -q --console=plain
 - `--ei theme 2` (dark; 1 = light, 0 = like the phone) changes the look until the app restarts, without storing it.
 - `--es reminder morning` (or `signs`, `battery`, `bedtime`, `move`, `water`, `heart`, `week`) shows that reminder now; `alarm` really rings, `alarm_wrist` buzzes the watch even when nobody wears it. With another app in front they come in the island. `--ei sport 1` (2 = paused, 0 = over) and `--ei face 40` (-1 = over) pretend a workout or a watch face on its way; nothing goes to the watch.
 - `--es scale <hex> [--el at <ms>]` works as if the bathroom scale had sent these bytes (see "Bathroom scale"; at least 15 bytes, starting with C0). `--es reminder weigh`, `fast` and `fast_done` show those reminders.
+- `--es backup write` (or `read`) writes or restores `files/backup.zip`. `--es report doctor` (or `month`) makes the PDF in the cache. `--es coach <routine>` (`skip`, `end`) and `--ei route <minutes>` (a made-up walk) show a guided walk and a route.
 - `--ez widget true` draws the home screen widget into `files/widget.png`.
 - `am start -f 0x24000000 -n com.corewatch.companion/.MainActivity --es page <key>` opens a page of the Today tab (also in the release build; without `-f` Android drops the page when the app was started by the same command); keys in `TodayScreen.kt`.
 - `--es char <uuid> --es hex <hex>` (or `--es text <ascii>`) writes raw bytes to a characteristic.
@@ -607,6 +634,10 @@ watch.
 | `ui/Times.kt` | How the screens say when something was measured; the clock that keeps "today" and "5 min ago" true |
 | `ui/Theme.kt` | Light and dark colour scheme, one colour for each kind of data, `ink()` for coloured text |
 | `ble/WatchBleClient.kt` | Search, connect, background wait and retries (`ConnState`), MTU 247, GATT operation queue (logs which request got no answer), log. `WatchEvent` |
+| `ble/SyncAlarm.kt` | `SyncPace` (when to sync) and the alarm that wakes a sleeping phone for it |
+| `ble/StepTotals.kt`, `data/DayTotals.kt` | Steps from the watch's running total; day totals after the watch began to count again |
+| `walk/*` | Route with GPS, voice, guided walk with the phone in the pocket |
+| `data/Backup.kt`, `data/BackupFolder.kt` | One file with everything, and the weekly copy |
 | `ble/WatchLinkService.kt` | Foreground service that keeps the app running while linked or waiting; `Restart` starts it after a phone restart or app update |
 | `ble/ExerciseDetail.kt` | Workouts minute by minute (0x0184): heart rate, steps, metres |
 | `ble/DaysReport.kt` | Final totals of finished days (0x0110) `SyncRange` (what a full and a quick sync ask for) and `WornRule` (on the wrist or not) |
@@ -820,7 +851,7 @@ The last case is this watch's path, implemented in `FissionDial.kt`.
 1. `DialBuilder` crashed on Android before sending anything (regex with an unescaped `}`).
 2. Blocks were sent before the watch entered transfer mode (now waits for `AT+FSS:25,1`).
 3. The header was glued to the first data packet (now a separate write).
-Also: Oppo/Realme phones freeze the app when the screen goes off. `WatchLinkService` (foreground service, "connectedDevice" type, partial wake lock) now runs while linked so uploads and syncs survive a locked screen.
+Also: Oppo/Realme phones freeze the app when the screen goes off. `WatchLinkService` (foreground service, "connectedDevice" type; a wake lock only while searching or sending a face) now runs while linked so uploads and syncs survive a locked screen.
 
 **Classic Fission face file** (`FissionDial.kt`), with no compression and no CRC:
 - **1024-byte fixed header:** OnWear's `getHeaderByte(1024)`, copied byte for byte.
@@ -936,7 +967,7 @@ point and the Bluetooth image order are untested.
 
 ## Next steps
 
-**Health features: follow `docs/HEALTH_PLAN.md`.** Phases 0 and 1, walking and calories, and weight with the scale are built. Next is phase 2 (day dial, last coffee, energy forecast), when the user asks for it.
+**Health features: follow `docs/HEALTH_PLAN.md`.** What is built is marked there. First the open tests of version 2.1 (see Status): a real walk with GPS and voice, and a night with the sleeping phone.
 
 0. **Look at "Ocean Sport" on the watch** and install a few of the other new faces; fix any layout issue in
    `designs.py` and rebuild.
@@ -989,7 +1020,6 @@ point and the Bluetooth image order are untested.
 4. **Check the weekday order:** Sunday-first was assumed. The watch shows the wrong weekday if not; fix `DialBuilder.weekNames()`.
 5. Optional:
    - live HR / steps / battery fields via extra table entries (SP_HEARTBEAT 11, SP_STEPS 127, SP_BATTERYLEVEL100 27). Unverified.
-   - an alarm instead of the wake lock for the regular sync (see Status, 23 Dec)
    - check the new thumbnail gallery on the phone
 
 ---

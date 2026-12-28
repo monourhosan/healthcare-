@@ -50,6 +50,8 @@ import com.corewatch.companion.insights.Progress
 import com.corewatch.companion.insights.Scores
 import com.corewatch.companion.insights.Walks
 import com.corewatch.companion.insights.WorkoutDetail
+import com.corewatch.companion.train.PaceReport
+import com.corewatch.companion.train.Paced
 import com.corewatch.companion.train.Plan
 import com.corewatch.companion.train.Plans
 import com.corewatch.companion.train.Routine
@@ -60,6 +62,7 @@ import com.corewatch.companion.train.Timer
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // Guided workouts, plans, the interval timer, the strength log, and what a recorded workout did.
@@ -88,7 +91,9 @@ internal fun GuidedPage(open: (String) -> Unit) {
 
 /** A guided workout: what it contains, then the running timer, then what was done. */
 @Composable
-internal fun RoutinePage(vm: AppViewModel, r: Routine, planId: String?, session: Int) {
+internal fun RoutinePage(vm: AppViewModel, r: Routine, planId: String?, session: Int, open: (String) -> Unit = {}) {
+    // Outdoors the phone is in the pocket, so the voice has to go on without this page.
+    if (r.group == "Walk" || r.group == "Run") { OutdoorPage(vm, r, planId, session, open); return }
     var running by rememberSaveable(r.id) { mutableStateOf(false) }
     var minutes by rememberSaveable(r.id) { mutableIntStateOf(0) }
     val link by vm.ble.state.collectAsStateWithLifecycle()
@@ -127,14 +132,43 @@ internal fun RoutinePage(vm: AppViewModel, r: Routine, planId: String?, session:
         }
         Button(onClick = { minutes = 0; running = true; if (record) vm.startGuided(r.sport) }, Modifier.fillMaxWidth()) { Text("Start") }
     }
-    SectionCard {
-        Title("What's in it")
-        // Rounds repeat the same exercises; each is listed once.
-        r.steps.filter { !it.rest || r.group == "Run" || r.group == "Walk" }.distinctBy { it.name to it.seconds }.forEach { s ->
-            val times = r.steps.count { it.name == s.name && it.seconds == s.seconds }
-            EntryRow(s.name, s.hint, (if (times > 1) "$times × " else "") + clock(s.seconds), null)
-        }
+    Contents(r)
+}
+
+/** What is in a workout. Rounds repeat the same exercises; each is listed once. */
+@Composable
+private fun Contents(r: Routine) = SectionCard {
+    Title("What's in it")
+    r.steps.filter { !it.rest || r.group == "Run" || r.group == "Walk" }.distinctBy { it.name to it.seconds }.forEach { s ->
+        val times = r.steps.count { it.name == s.name && it.seconds == s.seconds }
+        EntryRow(s.name, s.hint, (if (times > 1) "$times × " else "") + clock(s.seconds), null)
     }
+}
+
+/** A guided walk or run: the phone leads with its voice while the watch, and GPS if wanted, record it. */
+@Composable
+private fun OutdoorPage(vm: AppViewModel, r: Routine, planId: String?, session: Int, open: (String) -> Unit) {
+    val link by vm.ble.state.collectAsStateWithLifecycle()
+    val live by vm.hub.coach.live.collectAsStateWithLifecycle()
+    val logs by vm.logs.data.collectAsStateWithLifecycle()
+    val data by vm.repo.data.collectAsStateWithLifecycle()
+    val times = rememberTimes()
+    val connected = link == ConnState.CONNECTED
+    var onWatch by rememberSaveable { mutableStateOf(true) }
+    LiveRouteCard(vm, open)
+    if (live == null) SectionCard {
+        Text("${r.minutes} min", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text("Lock the phone and put it in your pocket. It tells you when to change, and buzzes: once long for fast, twice short for easy.")
+        SwitchRow("Record it on the watch", if (connected) "Your heart rate is measured every minute." else "The watch isn't connected.", onWatch && connected) { if (connected) onWatch = it }
+        RouteSwitches(vm, parts = true)
+        Button(onClick = { vm.startWalk(r, planId, session, onWatch) }, Modifier.fillMaxWidth()) { Text("Start") }
+    } else OutlinedButton(onClick = { vm.stopWalk()?.let { open("route:$it") } }) { Text("Stop everything") }
+    val last = remember(logs, r.id) { logs.of(LogKind.GUIDED).lastOrNull { it.extra?.substringBefore(';') == r.id } }
+    if (last != null && live == null) {
+        SectionCard { Title("Last time"); Text("${times.full(last.time)}, ${last.value.roundToInt()} min") }
+        remember(last, data, logs) { Paced.of(last)?.let { PaceReport.of(it, data, com.corewatch.companion.insights.RouteCode.all(logs)) } }?.let { PacedCard(it) }
+    }
+    Contents(r)
 }
 
 private fun clock(s: Int) = "%d:%02d".format(s / 60, s % 60)
@@ -317,7 +351,7 @@ internal fun WorkoutListPage(vm: AppViewModel, x: Insights, open: (String) -> Un
     val data by vm.repo.data.collectAsStateWithLifecycle()
     val logs by vm.logs.data.collectAsStateWithLifecycle()
     val times = rememberTimes()
-    val list = remember(data) { data.of(ReadingType.EXERCISE).filter { it.workout != null }.asReversed() }
+    val list = remember(data, x) { Walks.recordings(data, x.walking.walks).asReversed() }
     val month = list.filter { it.time > x.now - 30 * 86_400_000L }
     SectionCard {
         Title("Last 30 days")
@@ -343,18 +377,26 @@ internal fun WorkoutListPage(vm: AppViewModel, x: Insights, open: (String) -> Un
 @Composable
 internal fun WorkoutPageOf(vm: AppViewModel, x: Insights, id: String, open: (String) -> Unit) {
     val data by vm.repo.data.collectAsStateWithLifecycle()
-    val w = remember(data, id) { data.of(ReadingType.EXERCISE).firstOrNull { it.id == id } } ?: run { Text("This workout is no longer stored."); return }
-    val s = w.workout ?: return
+    val raw = remember(data, id) { data.of(ReadingType.EXERCISE).firstOrNull { it.id == id } } ?: run { Text("This workout is no longer stored."); return }
+    val real = remember(data, id) { Walks.real(raw, data) }
+    val walk = x.walking.walks.firstOrNull { it.id == id }
+    // The distance as GPS measured it, or with the own step length.
+    val w = remember(real, walk) { real.copy(workout = real.workout!!.let { o -> walk?.let { o.copy(meters = it.meters) } ?: o }) }
+    val s = w.workout!!
+    val logs by vm.logs.data.collectAsStateWithLifecycle()
+    val route = remember(logs, walk?.route) { walk?.route?.let { r -> logs.all.firstOrNull { it.id == r } }?.let(com.corewatch.companion.insights.RouteCode::of) }
     val times = rememberTimes()
     val d = remember(w, data) { WorkoutDetail.of(w, data, x.rest, x.goals.body) }
-    val walk = x.walking.walks.firstOrNull { it.id == id }
     val end = w.endTime ?: (w.time + (w.value * 60_000).toLong())
     SectionCard {
         Text(times.full(w.time), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(s.name, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         SummaryRow("Time", Scores.hm(w.value.roundToInt()))
+        if (real !== raw) Dim("The recording ran on for ${Scores.hm(raw.value.roundToInt())}, probably because nobody stopped it. Only the time until your last steps counts here.")
         if (s.meters > 0) SummaryRow("Distance", "%.2f km".format(s.meters / 1000.0))
         if (s.meters >= 200) SummaryRow("Average pace", Progress.pace(w))
+        val counted = real.workout!!.meters
+        if (abs(counted - s.meters) >= 50) Dim("${if (route?.whole == true) "Measured with the phone's GPS." else "Worked out with your own step length."} The watch counted %.2f km.".format(counted / 1000.0))
         if (s.steps > 0) SummaryRow("Steps", "%,d".format(s.steps) + if (w.value >= 1 && walk == null) " (${(s.steps / w.value).roundToInt()} a minute)" else "")
         if (walk != null) {
             SummaryRow("Walking, without the stops", Scores.hm(walk.minutes))
@@ -365,6 +407,8 @@ internal fun WorkoutPageOf(vm: AppViewModel, x: Insights, id: String, open: (Str
         // The app leaves out the false first value that the watch counts as the highest.
         (if (d.samples.size >= 10) d.samples.maxOf { it.second }.toInt() else s.maxHr).takeIf { it > 0 }?.let { SummaryRow("Heart rate, highest", "$it bpm") }
     }
+    route?.let { RouteCards(vm, it) { } }
+    rememberPaceReport(logs, data, w.time, end)?.let { PacedCard(it) }
     if (walk != null || s.kcal > 0) SectionCard {
         Title("Calories")
         walk?.kcal?.let { SummaryRow("Burned while walking, all in all", "$it kcal") }

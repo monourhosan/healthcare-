@@ -1,7 +1,5 @@
 package com.corewatch.companion.insights
 
-import com.corewatch.companion.data.Reading
-import com.corewatch.companion.data.SleepStage
 import com.corewatch.companion.reminders.ReminderRules
 import com.corewatch.companion.sleep.SleepRegularity
 import java.time.LocalDate
@@ -52,7 +50,10 @@ class Vital(val name: String, val unit: String, val value: Double, val usual: Cl
     val status get() = when (inRange) { null -> "Learning your usual range"; true -> "In your usual range"; false -> if (value > usual!!.endInclusive) "Higher than usual" else "Lower than usual" }
 }
 
-class SleepPlan(val needMin: Int, val goalMin: Int, val debtMin: Int, val effortMin: Int, val napMin: Int, val wakeMinute: Int, val bedMinute: Int, val weekDebtMin: Int) {
+class SleepPlan(
+    val needMin: Int, val goalMin: Int, val debtMin: Int, val effortMin: Int, val napMin: Int, val wakeMinute: Int, val bedMinute: Int, val weekDebtMin: Int,
+    /** How many minutes earlier than usual that is. Negative when it is later, null while the usual time is unknown. */ val earlier: Int? = null,
+) {
     /** The sleep that is still possible when the bedtime has passed at [minuteOfDay], or null when it hasn't. */
     fun leftIfLate(minuteOfDay: Int): Int? = Math.floorMod(minuteOfDay - bedMinute, 1440).let { since -> (needMin - since).takeIf { since >= 15 && it > 0 } }
 }
@@ -145,24 +146,24 @@ object Scores {
     /** Compares the newest values with what is usual for the user, see [Baseline]. */
     fun vitals(days: List<DayFacts>, today: LocalDate, /** The watch agrees with the user's cuff. */ cuffFits: Boolean = false): List<Vital> {
         val out = mutableListOf<Vital>()
-        fun add(name: String, unit: String, slack: Double, calibrated: Boolean = true, pick: (DayFacts) -> Double?) {
+        fun add(name: String, unit: String, slack: Double, calibrated: Boolean = true, most: Double = Double.MAX_VALUE, pick: (DayFacts) -> Double?) {
             val i = days.indexOfLast { pick(it) != null }
             if (i < 0 || days[i].date < today.minusDays(1)) return
             val base = Baseline.before(days, i, pick = pick)
-            out += Vital(name, unit, pick(days[i])!!, base?.range(slack), base?.days ?: 0, calibrated)
+            out += Vital(name, unit, pick(days[i])!!, base?.range(slack, most), base?.days ?: 0, calibrated)
         }
         add("Heart rate at night", "bpm", 3.0) { it.nightRate }
         add("Resting heart rate", "bpm", 3.0) { it.sureRest }
         add("Blood oxygen", "%", 1.5) { it.spo2?.toDouble() }
         add("Breathing rate", "a minute", 2.0) { it.breaths }
-        add("Sleep", "h", 0.75) { it.sleepMin?.let { m -> m / 60.0 } }
+        add("Sleep", "h", 0.75, most = 2.0) { it.sleepMin?.let { m -> m / 60.0 } }
         add("Blood pressure, upper", "mmHg", 6.0, calibrated = cuffFits) { it.sys?.toDouble() }
         add("Blood pressure, lower", "mmHg", 5.0, calibrated = cuffFits) { it.dia?.toDouble() }
         return out
     }
 
     /** Sleep needed tonight: the goal, a part of what was missed this week, and extra after a hard day. */
-    fun sleepPlan(days: List<DayFacts>, today: LocalDate, goalMin: Int, wakeMinute: Int): SleepPlan {
+    fun sleepPlan(days: List<DayFacts>, today: LocalDate, goalMin: Int, wakeMinute: Int, usual: UsualNight? = null): SleepPlan {
         val week = days.filter { it.date > today.minusDays(7) }
         val debt = week.mapNotNull { it.sleepMin }.sumOf { (goalMin - it).coerceAtLeast(0) }
         val t = days.lastOrNull()?.takeIf { it.date == today }
@@ -170,7 +171,8 @@ object Scores {
         val effortPart = (((t?.effort ?: 0.0) - 10).coerceAtLeast(0.0) * 4).roundToInt().coerceAtMost(40) / 5 * 5
         val nap = (t?.napMin ?: 0).coerceAtMost(60)
         val need = goalMin + debtPart + effortPart - nap
-        return SleepPlan(need, goalMin, debtPart, effortPart, nap, wakeMinute, ReminderRules.sleepBy(wakeMinute, need), debt)
+        val bed = ReminderRules.sleepBy(wakeMinute, need)
+        return SleepPlan(need, goalMin, debtPart, effortPart, nap, wakeMinute, bed, debt, usual?.let { Math.floorMod(it.bed - bed + 720, 1440) - 720 })
     }
 
     /** [test] is the newest walk test that still counts. It is better than any estimate. */
@@ -185,9 +187,11 @@ object Scores {
         return Fitness(vo2, HeartMath.fitnessAge(vo2, body.sex), rest)
     }
 
-    /** Long-term habits that go together with a long healthy life, each 0 … 100, from the last 30 days. */
-    fun habits(days: List<DayFacts>, body: Body): List<Part> {
-        val m = days.takeLast(30).filter { it.hasData }
+    const val BMI = "BMI"
+
+    /** Long-term habits that go together with a long healthy life, each 0 … 100, from the [last] days. [strength] = days with strength training. */
+    fun habits(days: List<DayFacts>, body: Body, strength: Set<LocalDate>, last: Int = LongView.RECENT): List<Part> {
+        val m = days.takeLast(last).filter { it.hasData }
         if (m.size < 3) return emptyList()
         val out = mutableListOf<Part>()
         val nights = m.mapNotNull { it.sleepMin }
@@ -202,49 +206,15 @@ object Scores {
         if (steps.isNotEmpty()) out += Part("Steps", interp(steps.average(), 2000.0 to 10.0, 5000.0 to 75.0, 7000.0 to 95.0, 9000.0 to 100.0).roundToInt(), "%,d a day".format(steps.average().toInt()), "The benefit grows quickly up to about 5,000 to 7,000 steps a day, then slowly. 7,000 is a good goal.")
         val active = m.sumOf { it.activeMin } * 7 / m.size
         out += Part("Active minutes", interp(active.toDouble(), 0.0 to 0.0, 75.0 to 50.0, 150.0 to 90.0, 300.0 to 100.0).roundToInt(), "$active a week", "The WHO advises 150 to 300 moderate minutes a week. A vigorous minute counts double.")
+        val from = m.first().date
+        val until = m.last().date
+        val strong = strength.count { it in from..until } * 7.0 / (until.toEpochDay() - from.toEpochDay() + 1)
+        out += Part("Strength training", interp(strong, 0.0 to 0.0, 1.0 to 60.0, 2.0 to 100.0).roundToInt(), if (strong == 0.0) "none" else "%.1f days a week".format(strong), "The WHO advises two days a week or more for the big muscles. Walking doesn't replace it. Counted from your strength log, guided workouts and the watch.")
         avg(m.mapNotNull { it.restingHr })?.let { out += Part("Resting heart rate", interp(it, 50.0 to 100.0, 60.0 to 90.0, 70.0 to 65.0, 80.0 to 35.0, 95.0 to 0.0).roundToInt(), "${it.roundToInt()} bpm", "It goes down as your heart gets fitter.") }
 
-        body.bmi?.let { out += Part("BMI", if (it < 18.5) interp(it, 15.0 to 10.0, 18.5 to 90.0).roundToInt() else interp(it, 25.0 to 100.0, 30.0 to 55.0, 40.0 to 0.0).roundToInt(), "%.1f".format(it), "18.5 to 25 is the healthy range for most adults.") }
+        body.bmi?.let { out += Part(BMI, if (it < 18.5) interp(it, 15.0 to 10.0, 18.5 to 90.0).roundToInt() else interp(it, 25.0 to 100.0, 30.0 to 55.0, 40.0 to 0.0).roundToInt(), "%.1f".format(it), "18.5 to 25 is the healthy range for most adults.") }
         return out
     }
 
     fun hm(min: Int) = if (min < 60) "$min min" else "${min / 60} h %02d min".format(min % 60)
-}
-
-/** An "energy battery" that fills during sleep and empties over the day, faster with effort. */
-object Energy {
-    private const val STEP = 10 * 60_000L
-
-    class Point(val time: Long, val level: Double, val asleep: Boolean)
-
-    /** From [from] to [to] in steps of 10 minutes. [spans] are all heart-rate samples in that time, asleep or not. */
-    fun curve(spans: List<HrSpan>, sleep: List<Reading>, rest: Int, body: Body, from: Long, to: Long, sleepGoalMin: Int): List<Point> {
-        val loads = HashMap<Long, Double>()
-        spans.forEach { s -> loads.merge(s.time / STEP, HeartMath.load(s, rest, body), Double::plus) }
-        val stages = sleep.flatMap { it.segments.orEmpty() }.filter { it.end > from }.sortedBy { it.start }
-        val whole = sleep.filter { it.segments.isNullOrEmpty() }
-        val out = ArrayList<Point>()
-        var level = 50.0
-        var i = 0
-        var t = from / STEP * STEP
-        // A full night of the length of the goal fills the battery by about 85 points.
-        val charge = 85.0 / (sleepGoalMin / 10.0)
-        while (t <= to) {
-            while (i < stages.size && stages[i].end <= t) i++
-            val stage = stages.getOrNull(i)?.takeIf { t >= it.start }?.stage ?: SleepStage.LIGHT.takeIf { whole.any { n -> t in n.time until (n.endTime ?: n.time) } }
-            val asleep = stage != null && stage != SleepStage.AWAKE
-            level += when (stage) {
-                SleepStage.DEEP, SleepStage.REM -> charge * 1.15
-                SleepStage.LIGHT, SleepStage.NAP -> charge * 0.9
-                // Being awake for 16 hours costs about 50 points, effort comes on top: a long walk takes about 15.
-                else -> -(50.0 / 96 + (loads[t / STEP] ?: 0.0) * 0.2)
-            }
-            level = level.coerceIn(5.0, 100.0)
-            out += Point(t, level, asleep)
-            t += STEP
-        }
-        return out
-    }
-
-    fun word(level: Double) = when { level >= 75 -> "High"; level >= 50 -> "Medium"; level >= 25 -> "Low"; else -> "Very low" }
 }

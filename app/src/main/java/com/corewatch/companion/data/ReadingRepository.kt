@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.time.ZoneId
 
 /** An unchanging view of the stored readings, oldest first, already split by type so screens don't have to search. */
 @Immutable
@@ -98,7 +99,7 @@ class ReadingRepository(private val context: Context, scope: CoroutineScope) {
 
     /** Adds what is new or changed. Returns how many readings that were. */
     suspend fun addAll(items: List<Reading>): Int = onWorker {
-        val changed = ReadingMerge.changes(byId, items)
+        val changed = ReadingMerge.changes(byId, DayTotals.fix(items, _data.value, ZoneId.systemDefault()))
         store(changed)
         changed.size
     }
@@ -131,8 +132,34 @@ class ReadingRepository(private val context: Context, scope: CoroutineScope) {
         ids.size
     }
 
+    /** Puts stored readings right. [fix] gets all readings in memory and says which ids go, and which readings replace the stored ones. */
+    suspend fun correct(fix: (Readings) -> Pair<Collection<String>, List<Reading>>): Int = onWorker {
+        val (gone, right) = fix(_data.value)
+        if (gone.isNotEmpty()) {
+            db.delete(gone)
+            gone.forEach { byId.remove(it); unsaved.remove(it) }
+        }
+        right.forEach { byId[it.id] = it }
+        if (right.isNotEmpty()) save(right)
+        if (gone.isNotEmpty() || right.isNotEmpty()) publish()
+        gone.size + right.size
+    }
+
     /** Every reading ever stored, straight from the database (for the CSV export). */
     suspend fun everything(): List<Reading> = onWorker { db.all() }
+
+    /**
+     * Adds readings from a backup; what is already here stays as it is. Returns how many were missing. The ones of the last
+     * months also go to Health Connect, which on a new phone doesn't have them yet.
+     */
+    suspend fun addMissing(items: List<Reading>): Int = onWorker {
+        val before = db.count()
+        val since = System.currentTimeMillis() - WINDOW_DAYS * 86_400_000L
+        db.upsert(items.map { it.copy(synced = it.time < since) }, keepExisting = true)
+        db.load(since).forEach { byId.putIfAbsent(it.id, it) }
+        publish()
+        (db.count() - before).toInt()
+    }
 
     /** True when all readings are safely on disk (a write can fail, for example when the phone is full). */
     suspend fun allSaved(): Boolean = onWorker {

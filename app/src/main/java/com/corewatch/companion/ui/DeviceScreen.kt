@@ -94,6 +94,16 @@ fun DeviceScreen(
             )
         }
 
+        if (address.isNotEmpty()) SectionCard {
+            val light by vm.hub.lightSleep.collectAsStateWithLifecycle()
+            SwitchRow(
+                "Let the phone sleep",
+                if (!light && vm.hub.sleepRefused) "The app switched this off, because this phone kept waking up far too late for the next sync."
+                else "Saves battery. With the screen off, new values come every 10 to 20 minutes, at night every half hour or so. Switching the screen on brings them at once.",
+                light, vm.hub::setLightSleep,
+            )
+        }
+
         if (found.isNotEmpty() && state != ConnState.CONNECTED) {
             SectionCard {
                 Text("Nearby devices (tap to use)", style = MaterialTheme.typography.titleMedium)

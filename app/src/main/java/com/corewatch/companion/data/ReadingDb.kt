@@ -92,7 +92,7 @@ internal class ReadingDb(context: Context) :
 
     private fun row(c: Cursor): Reading? {
         // A type written by a newer version of the app is left alone in the database.
-        val type = ReadingType.entries.firstOrNull { it.name == c.getString(1) } ?: return null
+        val type = TYPES[c.getString(1)] ?: return null
         return Reading(
             id = c.getString(0),
             type = type,
@@ -123,6 +123,7 @@ internal class ReadingDb(context: Context) :
     companion object {
         const val NAME = "readings.db"
         private const val VERSION = 1
+        private val TYPES = ReadingType.entries.associateBy { it.name }
 
         /** Types with many samples a day. */
         val DENSE = listOf(ReadingType.HEART_RATE, ReadingType.SPO2, ReadingType.BLOOD_PRESSURE, ReadingType.STEPS, ReadingType.CADENCE)

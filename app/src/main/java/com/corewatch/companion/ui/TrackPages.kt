@@ -106,13 +106,13 @@ private fun logsOf(vm: AppViewModel): Logs { val l by vm.logs.data.collectAsStat
 private fun today(): LocalDate { val now = rememberNow(); return remember(now / 60_000) { LocalDate.now() } }
 
 @Composable
-private fun WeekLog(title: String, color: Color, logs: Logs, today: LocalDate, goal: Double?, format: (Double) -> String, sum: (LocalDate) -> Double) {
+private fun WeekLog(title: String, color: Color, logs: Logs, today: LocalDate, goal: Double?, format: (Double) -> String, axis: (Double) -> String = { "%,.0f".format(it) }, sum: (LocalDate) -> Double) {
     val dates = remember(today) { (6 downTo 0).map { today.minusDays(it.toLong()) } }
     val values = remember(logs, today) { dates.map(sum) }
     if (values.all { it == 0.0 }) return
     SectionCard {
         Title(title)
-        BarChart(values, color, "Last 7 days. Touch a bar to see its value.", { "${dates[it].format(shortDay)}: ${format(values[it])}" }, { dates[it].letter() }, goal = goal)
+        BarChart(values, color, "Last 7 days. Touch a bar to see its value.", { "${dates[it].format(shortDay)}: ${format(values[it])}" }, { dates[it].letter() }, axis, goal)
     }
 }
 
@@ -130,7 +130,7 @@ internal fun WaterPage(vm: AppViewModel) {
     fun add(ml: Int) = vm.logs.add(LogEntry(LogKind.WATER, System.currentTimeMillis(), ml.toDouble()))
     SectionCard {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Dial((have / g.waterMl).toFloat(), OxygenBlue, "%.2f l".format(have / 1000), "of %.1f litres".format(g.waterMl / 1000.0), if (have >= g.waterMl) "Goal reached" else "%.0f ml to go".format(g.waterMl - have), size = 150.dp)
+            Dial((have / g.waterMl).toFloat(), OxygenBlue, "%.2f l".format(have / 1000), "of %.2f l".format(g.waterMl / 1000.0), if (have >= g.waterMl) "Goal reached" else "%.2f l to go".format((g.waterMl - have) / 1000), size = 150.dp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(150, 250, 500).forEach { ml -> FilledTonalButton(onClick = { add(ml) }, Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text("+$ml ml") } }
@@ -143,7 +143,7 @@ internal fun WaterPage(vm: AppViewModel) {
         Title("Today")
         list.asReversed().forEach { e -> EntryRow(times.clock(e.time), "", "%.0f ml".format(e.value)) { vm.logs.remove(e.id) } }
     }
-    WeekLog("Water by day", OxygenBlue, logs, day, g.waterMl.toDouble(), { "%.1f litres".format(it / 1000) }) { d -> logs.on(LogKind.WATER, d).sumOf { it.value } }
+    WeekLog("Water by day", OxygenBlue, logs, day, g.waterMl / 1000.0, { "%.2f l".format(it) }, { "%.1f".format(it) }) { d -> logs.on(LogKind.WATER, d).sumOf { it.value } / 1000 }
     if (asking) NumberDialog("How much did you drink?", "Millilitres", "", 10.0..3000.0, whole = true, onDismiss = { asking = false }) { add(it.toInt()); asking = false }
 }
 
@@ -264,7 +264,7 @@ private fun FoodDialog(logs: Logs, meal: String, onDismiss: () -> Unit, onAdd: (
 // ---------------------------------------------------------------- mood and habits
 
 @Composable
-internal fun JournalPage(vm: AppViewModel, x: Insights?) {
+internal fun JournalPage(vm: AppViewModel, x: Insights?, open: (String) -> Unit) {
     val logs = logsOf(vm)
     val habits by vm.habits.collectAsStateWithLifecycle()
     val today = today()
@@ -318,6 +318,8 @@ internal fun JournalPage(vm: AppViewModel, x: Insights?) {
         }
         if (known.isNotEmpty()) Dim("Points of the sleep score on average. A number only shows when it is unlikely to be chance, also counting that several habits are compared at once. It still doesn't prove that the habit is the cause.")
         effects.filter { !it.known }.take(4).forEach { Dim("${it.habit}: ${it.yes} yes, ${it.no} no so far") }
+        val trial = effects.firstNotNullOfOrNull { com.corewatch.companion.insights.Trial.of(it.habit) }
+        TextButton(onClick = { open("experiment" + (trial?.let { ":${it.id}" } ?: "")) }) { Text("Find out for sure with an experiment") }
     }
     if (editing) {
         var text by remember { mutableStateOf(habits.joinToString("\n")) }

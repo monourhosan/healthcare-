@@ -1,10 +1,10 @@
 # Core Health: the big health plan
 
-Written 25 Dec 2026 for app version 1.5. **Built: phases 0 and 1 (version 1.6) walking and calories (version 1.7), weight and body (version 1.8), and biomarkers (version 2.0: 3.2, 3.4, 5.1, 5.2 and the automatic form of 3.3), all 25 Dec 2026.** The rest is a plan. When a part is built, mark it here and update `TECHNICAL_NOTES.md`.
+Written 25 Dec 2026 for app version 1.5. **Built: phases 0 and 1 (version 1.6) walking and calories (version 1.7), weight and body (version 1.8), biomarkers (version 2.0: 3.2, 3.4, 5.1, 5.2 and the automatic form of 3.3), all 25 Dec 2026, and version 2.1 (28 Dec 2026): 2.1 to 2.3, 3.1, 3.5, 3.6, 4.1, 4.2, 5.4 and the writing half of 5.3.** The rest is a plan. When a part is built, mark it here and update `TECHNICAL_NOTES.md`.
 
 **The idea in one line:** the app already shows many numbers. The next step is to say what changed, how sure it is, and what to do about it.
 
-**What was built first:** phase 0 and phase 1. They needed no new permission, work with data that is already on the phone, and give something new every morning. Then **outdoor walking** was put first, with the calories burned through the day. Then the **biomarkers**. **Next:** phase 2, and 3.1.
+**What was built first:** phase 0 and phase 1. They needed no new permission, work with data that is already on the phone, and give something new every morning. Then **outdoor walking** was put first, with the calories burned through the day. Then the **biomarkers**, then phases 2 to 5 as far as they work with this watch. **Next:** trying out 2.1 on real walks and nights.
 
 Contents: [1 What the watch can tell](#1-what-this-watch-can-tell-worn-day-and-night) · [2 What other apps do](#2-what-the-best-apps-do-and-what-to-take) ·
 [3 The new look](#3-how-it-should-look) · [4 The phases](#4-the-phases) · [5 Data and code](#5-data-storage-and-code) · [6 What was tested](#6-what-was-tested-for-this-plan) ·
@@ -83,10 +83,10 @@ Size: **S** = one calculation or page, **M** = a calculation, a page and a setti
 |---|---|---|---|
 | 0 | A firm base: check the data, fix weak spots. **Built** | S | nothing |
 | 1 | A useful morning: body signs, regular sleep, headlines. **Built** | M | 7 to 14 nights |
-| 2 | Your day: body clock, coffee and light times, energy forecast | L | 3 nights (dial), 14 to 28 days (heart rhythm) |
-| 3 | A fitter heart: weekly target, tests, long view | L | 14 days |
-| 4 | What works for me: experiments, unexplained moments | M | 4 weeks each |
-| 5 | The phone's sensors and other devices: HRV on the chest (**built**), cuff (**built**), Health Connect | L | 7 mornings |
+| 2 | Your day: body clock, coffee and light times, energy forecast. **Built, without 2.4 and 2.5** | L | 3 nights (dial), 14 to 28 days (heart rhythm) |
+| 3 | A fitter heart: weekly target, tests, long view. **Built** | L | 14 days |
+| 4 | What works for me: experiments, unexplained moments. **Built** | M | 4 weeks each |
+| 5 | The phone's sensors and other devices: HRV on the chest, cuff, writing to Health Connect, report for the doctor. **Built** | L | 7 mornings |
 | 6 | Lab: things that may not work | open | open |
 
 ### Phase 0. A firm base (built, version 1.6)
@@ -197,7 +197,12 @@ from size: 1.20·BMI + 0.23·age - 10.8 for men - 5.4, ± 4 points, [Deurenberg 
 
 *Still open:* weight and calories together (does the weight follow what was eaten and burned?), and a usual range for the weight like the other body values have.
 
-### Phase 2. Your day
+### Routes, spoken walks and backup (built, version 2.1)
+
+Not in the first plan. **Routes:** the phone's GPS records the way of a walk, only while it is recorded and only when switched on; pace on every kilometre, and the user's own step length, which settles the open point of the walking part. The route stays on the phone.
+**Spoken walks:** the fast and easy parts of 1.7 with voice and vibration, phone in the pocket. **Backup:** the history existed only on the phone; now one file holds everything, by hand or every week.
+
+### Phase 2. Your day (built, version 2.1, without 2.4 and 2.5)
 
 **2.1 The day dial.** 24 hours in a circle, on Today and as a page. Based on the **middle of sleep** (median of 14 days), so it works after three nights.
 
@@ -217,7 +222,7 @@ rises while awake and falls in sleep, a daily rhythm lies on top. The start come
 Effort still costs energy. The line continues dotted until bedtime: "Dip around 3 PM, second wind around 7 PM". The page asks "How do you feel now?" (1 to 5) now and then, and shows after 20 answers whether the
 forecast fits. If it doesn't, it says so.
 
-**2.4 Your heart's own rhythm** (`insights/HeartClock.kt`). *The most interesting part, and the least certain.* Your heart rate has a daily rhythm of its own, apart from movement. From [Bowman 2021](https://doi.org/10.1016/j.crmeth.2021.100058), awake samples only:
+**2.4 Your heart's own rhythm** (`insights/HeartClock.kt`). **Not built:** tried on real readings as the first step below asks, and it was not steady enough. *The most interesting part, and the least certain.* Your heart rate has a daily rhythm of its own, apart from movement. From [Bowman 2021](https://doi.org/10.1016/j.crmeth.2021.100058), awake samples only:
 
 ```
 heart rate = a − b·cos(2π/24·(t − c)) + d·(steps per minute) + noise that fades within about an hour
@@ -231,11 +236,11 @@ a  usual level      b  size of the daily swing (1 to 6 beats)      c  time of th
 - **It gives two more things for free:** *d* is a fitness number (3.2), and "heart rate that steps and time of day can't explain" finds unusual moments (4.2).
 - **First step before any page:** run the fit on the real readings and look at whether it is steady. If not, 2.4 and 4.2 stop here, and 2.1 to 2.3 go on without them.
 
-**2.5 Travel.** When the phone changes time zone by 3 hours or more: a card for the next days with light and sleep times, and how far the middle of sleep has moved. No body signs from sleep length in those days.
+**2.5 Travel. Left out:** little use. When the phone changes time zone by 3 hours or more: a card for the next days with light and sleep times, and how far the middle of sleep has moved. No body signs from sleep length in those days.
 
 ### Phase 3. A fitter heart
 
-**3.1 Weekly heart target.** Active minutes for the week (vigorous counts double, as now), Monday to Sunday or the last 7 days. Starts at the user's own median of 4 weeks plus 5 to 10 %, until 150 is reached; then keeps 150 to 300.
+**3.1 Weekly heart target. Built (2.1).** Active minutes for the week (vigorous counts double, as now), Monday to Sunday or the last 7 days. Starts at the user's own median of 4 weeks plus 5 to 10 %, until 150 is reached; then keeps 150 to 300.
 Lower in rest mode and after low readiness. Replaces the daily pressure. A personal weekly score of this kind went with 17 % (men) and 23 % (women) lower risk of death from heart disease ([PAI, 2017](https://doi.org/10.1016/j.amjmed.2016.09.031)).
 
 **3.2 Heart rate per step. Built (2.0),** as `DayFacts.perStep`, a trend and a line on the Biomarkers page: 30 days against the 30 before. The yearly line and the walking cost of 2.4 are still open.
@@ -256,14 +261,14 @@ litres per minute = 6.9652 + 0.0091·pounds − 0.0257·age + 0.5955·(1 if male
 From 343 people of 30 to 69 years, r = 0.93 (Kline 1987, [PubMed 3600239](https://pubmed.ncbi.nlm.nih.gov/3600239/)). Outside those ages the page says so. A measured value replaces the estimate in `Scores.fitness` for 3 months.
 Later, the phone's GPS can measure the distance (needs the location permission, asked only on this page).
 
-**3.5 Stand up.** The longest time without steps while awake, and how many breaks, from the 10-minute steps. The "time to move" reminder exists; this shows whether it helps.
+**3.5 Stand up. Built (2.1).** The longest time without steps while awake, and how many breaks, from the 10-minute steps. The "time to move" reminder exists; this shows whether it helps.
 
-**3.6 The long view.** One page for years, not days: sleep length, sleep regularity, steps, active minutes, vigorous minutes, resting heart rate, heart rate per step, fitness, strength days. For each: where you are, where the studies see
+**3.6 The long view. Built (2.1),** `insights/LongView.kt`, on the Fitness age page. One page for years, not days: sleep length, sleep regularity, steps, active minutes, vigorous minutes, resting heart rate, heart rate per step, fitness, strength days. For each: where you are, where the studies see
 the benefit, and an arrow (last 30 days against the last 180). **No "body age" from this:** the formulas of other makers are secret, and a sum of our own would only look exact. Builds on `Scores.habits`.
 
 ### Phase 4. What works for me
 
-**4.1 Experiments.** A fair test on oneself says more than comparing days that were different anyway.
+**4.1 Experiments. Built (2.1),** with 14 pairs of nights and an exact sign-flip test. A fair test on oneself says more than comparing days that were different anyway.
 
 - **What you see:** pick a question ("Coffee only before 2 PM", "Dinner 3 hours before bed", "No phone in bed", "10 minutes of slow breathing", "Morning walk") and what to measure (night heart rate, time asleep, time awake, how rested I feel).
   The app draws by lot which nights are "on" and which "off", in pairs, reminds in the afternoon, and asks in the morning whether it was done.
@@ -273,7 +278,7 @@ the benefit, and an arrow (last 30 days against the last 180). **No "body age" f
 - **Never as an experiment:** medicines, alcohol "on" nights, sleeping less, fasting. Alcohol is offered only as "without".
 - Needs `LogKind.EXPERIMENT`, one page, one entry in the Track list. `Journal.effects` stays for everyday habits, with the stricter rule of 0.4, and gets a button "Test this".
 
-**4.2 Moments.** At least 30 minutes in which the heart beat clearly faster than steps and time of day explain (2.4), outside workouts. In the evening one card: "3:10 to 3:50 PM, 18 beats above usual while sitting. What was it?"
+**4.2 Moments. Built (2.1)** with the simpler rule, because 2.4 isn't built. At least 30 minutes in which the heart beat clearly faster than steps and time of day explain (2.4), outside workouts. In the evening one card: "3:10 to 3:50 PM, 18 beats above usual while sitting. What was it?"
 Coffee, meal, stress, excitement, heat, unwell, don't know. At most one a day. After a month: "Your fast moments are mostly after coffee". Gives the stress page something it can't have now: a cause.
 Works without 2.4 too, with the simpler rule from `stressSeries`.
 
@@ -292,10 +297,10 @@ every heartbeat shakes the chest (seismocardiography). It needs no permission an
 jumps by more than 8 (the limits used for testing cuffs), its numbers are greyed out. Morning and evening for 7 days gives a page for the doctor. Watches without a cuff are not advised for medical decisions
 ([2026 review](https://doi.org/10.1093/eurjpc/zwag058)) and get worse the further they are from the calibration point ([2026](https://doi.org/10.1177/20552076261415923)).
 
-**5.3 Health Connect in both directions.** Write water, food and cuff readings (weight and body fat: built in 1.8) (still open in the TECHNICAL_NOTES.md). Read, only if the user allows it: weight from a scale, blood pressure from a cuff, HRV, workouts with GPS from other apps.
+**5.3 Health Connect in both directions. Writing is built (2.1), reading is not.** Write water, food and cuff readings (weight and body fat: built in 1.8) (still open in the TECHNICAL_NOTES.md). Read, only if the user allows it: weight from a scale, blood pressure from a cuff, HRV, workouts with GPS from other apps.
 The source stands next to every value, own records are never read back, one source per kind.
 
-**5.4 Report for the doctor.** Two pages PDF: usual values with ranges, 30-day charts of resting heart rate, sleep and cuff pressure, medicines, episodes with body signs. Extends `report/Report.kt`.
+**5.4 Report for the doctor. Built (2.1),** `report/DoctorReport.kt`. Two pages PDF: usual values with ranges, 30-day charts of resting heart rate, sleep and cuff pressure, medicines, episodes with body signs. Extends `report/Report.kt`.
 
 ### Phase 6. Lab
 
@@ -303,7 +308,7 @@ Each starts with a short trial and ends there if it fails.
 
 | Idea | The question to answer first |
 |---|---|
-| **Smart wake:** buzz in light sleep in the last 30 minutes | How old is the sleep stage when it arrives? The watch reports a night while it is still going on (0x0117), but only a test night shows how fresh that is. More than 10 minutes old: drop it |
+| **Smart wake:** buzz in light sleep in the last 30 minutes | How old is the sleep stage when it arrives? The watch reports a night while it is still going on (0x0117), but only a test night shows how fresh that is. More than 10 minutes old: drop it. **Dropped (28 Dec 2026):** a stage arrives only when it is over, up to 66 minutes late |
 | **Undecoded workout data:** 20 pairs of time and value in 0x0115. (0x0184 and the speeds are decoded since 1.7) | Do they say anything the minutes don't? |
 | **High heart rate alert on the watch itself** (0x020B) | Does the watch accept the setting? It would work without the phone |
 | **Cycle from heart rate** | Resting rate is lowest around day 5 and highest around day 26 ([2024](https://doi.org/10.1038/s41746-024-01394-0)), but only by about 3 beats. Only to support dates that were entered, never for contraception |
@@ -317,7 +322,7 @@ Each starts with a short trial and ends there if it fails.
 **New fields in `DayFacts`**, all with a default, so old stored days still load (`ignoreUnknownKeys`): `night: Double?` (unrounded; `nightHr` is a whole number and too coarse for a limit of 4), `nightFirst3h`, `nightLowPart`, `awakeMin`, `worn`, `sri`, `signs` (0 to 2), also `bedMin` and `wakeMin` (minutes after 18:00 of the evening before), `nightWorn` and `ill`, `burn`, `walkMin`, `briskMin`, `walkHr`,
 and later `stillMax`, `walkCost`. The last 120 days are filled in from the readings the first time.
 
-**New `LogKind`s:** built: `REST`, `CUFF`, `HRV`, `TEST` (walk test, text "mile"), `LAB`. To come: `EXPERIMENT`, `FEELING`, `MOMENT`. Names are stored in the database: never rename.
+**New `LogKind`s:** built: `REST`, `CUFF`, `HRV`, `TEST` (walk test, text "mile"), `LAB`, `EXPERIMENT`, `FEELING`, `MOMENT`, `ROUTE`. Names are stored in the database: never rename.
 
 **New files:** built: `insights/` `Baseline`, `Wear`, `Stats`, `BodySigns`, `Headlines`, `Walks`, `Burn`, `ChestPulse`, `Biomarkers`; `phone/ChestSensor`; `ble/ExerciseDetail`; `sleep/` `SleepRegularity`, `NightShape`; `ui/` `SignsPages`, `WalkPages`, `MarkerPages`. To come: `insights/` `DayWindows`, `HeartClock`, `Experiment`; `ui/` `DayDialPage`, `ExperimentPage`, `LongViewPage`.
 All calculations are plain Kotlin without Android, tested on the PC like the rest of `insights/`.

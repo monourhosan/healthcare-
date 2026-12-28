@@ -47,7 +47,7 @@ class TodayWidget : AppWidgetProvider() {
             setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 41, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             if (x == null) return@apply
             setTextViewText(R.id.w_ready, x.readiness?.score?.toString() ?: "--")
-            setTextViewText(R.id.w_energy, x.energy.lastOrNull()?.level?.toInt()?.toString() ?: "--")
+            setTextViewText(R.id.w_energy, x.energy.now?.level?.toInt()?.toString() ?: "--")
             setTextViewText(R.id.w_steps, "%,d".format(x.today.steps))
             setTextViewText(R.id.w_sleep, x.today.sleepMin?.let { "%d:%02d".format(it / 60, it % 60) } ?: "--")
         }

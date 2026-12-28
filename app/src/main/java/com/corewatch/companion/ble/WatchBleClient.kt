@@ -101,6 +101,8 @@ class WatchBleClient(
     /** The watch's Bluetooth address type as last seen in a scan (needed to reach it without scanning), or -1. */
     private val loadAddressType: () -> Int = { -1 },
     private val saveAddressType: (Int) -> Unit = {},
+    /** The next try to link comes only after a long pause. On a sleeping phone it needs an alarm, see [tryNow]. */
+    private val longPause: () -> Unit = {},
 ) {
 
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -136,10 +138,22 @@ class WatchBleClient(
     private var scan = Scan.NONE
     private var lastSearch = 0L
 
-    /** Keeps the phone awake for the moments between a background connection and the link service taking over. */
-    private val linkUpLock by lazy {
+    private val talkLock by lazy {
         context.getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CoreWatch:linkup").apply { setReferenceCounted(false) }
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CoreWatch:talk").apply { setReferenceCounted(false) }
+    }
+    private var awakeUntil = 0L
+
+    /**
+     * Keeps the phone awake for a moment. Between two syncs it may sleep (see [SyncAlarm]), so everything that comes from the
+     * watch or goes to it asks for this: 15 seconds are longer than any answer takes.
+     */
+    @Synchronized fun stayAwake(millis: Long = 15_000) {
+        val until = SystemClock.elapsedRealtime() + millis
+        // A sync is hundreds of packets; asking Android again for each of them would cost more than it saves.
+        if (until - awakeUntil < minOf(3_000, millis)) return
+        awakeUntil = until
+        runCatching { talkLock.acquire(millis) }
     }
 
     /** Negotiated ATT MTU (23 until the watch agrees to more). */
@@ -203,8 +217,8 @@ class WatchBleClient(
     private fun heard(result: ScanResult) {
         if (!result.device.address.equals(targetAddress, ignoreCase = true)) return
         if (state.value == ConnState.CONNECTED || state.value == ConnState.CONNECTING) return
-        // The phone may be asleep: stay awake until the link service takes over.
-        runCatching { linkUpLock.acquire(60_000) }
+        // The phone may be asleep: stay awake until the link is up.
+        stayAwake(60_000)
         stopScanInternal()
         lastDevice = result.device
         if (Build.VERSION.SDK_INT >= 35) saveAddressType(result.device.addressType)
@@ -373,7 +387,18 @@ class WatchBleClient(
         settle()
         if (state.value != ConnState.WAITING) return
         handler.removeCallbacks(retry)
-        handler.postDelayed(retry, if (failures == 1) 2_000L else minOf(10_000L shl minOf(failures - 2, 5), 300_000L))
+        val pause = if (failures == 1) 2_000L else minOf(10_000L shl minOf(failures - 2, 5), 300_000L)
+        // A sleeping phone would put a short pause off for hours.
+        if (pause <= 40_000) stayAwake(pause + 5_000) else longPause()
+        handler.postDelayed(retry, pause)
+    }
+
+    /** Ends the pause between two tries, because the phone slept through it. A request that already waits stays as it is. */
+    fun tryNow() {
+        if (state.value != ConnState.WAITING || gatt != null || scan != Scan.NONE) return
+        stayAwake()
+        handler.removeCallbacks(retry)
+        retry.run()
     }
 
     private fun closeGatt() {
@@ -418,8 +443,8 @@ class WatchBleClient(
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            // A background connection can arrive while the phone sleeps: stay awake until the link service takes over.
-            if (newState == BluetoothProfile.STATE_CONNECTED) runCatching { linkUpLock.acquire(60_000) }
+            // This can come while the phone sleeps: a new link has to be set up, and a lost one looked for.
+            stayAwake(if (newState == BluetoothProfile.STATE_CONNECTED) 60_000 else 15_000)
             handler.post {
                 // An answer from a connection that was already given up.
                 if (g !== gatt) { runCatching { g.close() }; return@post }
@@ -532,6 +557,8 @@ class WatchBleClient(
     }
 
     private fun handleValue(uuid: UUID, bytes: ByteArray, notification: Boolean) {
+        // During a workout the heart rate comes every second, and needs only a moment.
+        stayAwake(if (uuid == GattUuids.HEART_RATE_MEASUREMENT) 1_000 else 15_000)
         when (uuid) {
             GattUuids.HEART_RATE_MEASUREMENT -> parseHeartRate(bytes)?.let { bpm ->
                 log("♥ live heart rate $bpm bpm", private = true)
@@ -632,6 +659,7 @@ class WatchBleClient(
 
     /** [op] returns true if it started an asynchronous GATT operation that will call [opDone]. */
     private fun enqueue(name: String, op: () -> Boolean) {
+        stayAwake()
         handler.post {
             ops.addLast(Op(name, op))
             if (!opBusy) next()
@@ -658,6 +686,7 @@ class WatchBleClient(
     }
 
     private fun opDone() {
+        stayAwake()
         handler.post {
             handler.removeCallbacks(opTimeout)
             opBusy = false
