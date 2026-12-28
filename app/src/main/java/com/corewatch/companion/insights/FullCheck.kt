@@ -9,8 +9,8 @@ import kotlin.math.roundToInt
 /** Where a full check stands. While it is [busy] nothing has to be pressed. */
 enum class CheckStep(val busy: Boolean) { LINKING(true), READING(true), MEASURING(true), DONE(false), PARTLY(false), NOT_WORN(false), BLUETOOTH_OFF(false), NO_WATCH(false), NO_ANSWER(false) }
 
-/** One press of the button. [next] is when the app looks for the next measurement. */
-data class CheckRun(val start: Long, val step: CheckStep, val next: Long = 0L)
+/** One press of the button. [next] is when the app looks for the next measurement, [end] when it was over. */
+data class CheckRun(val start: Long, val step: CheckStep, val next: Long = 0L, val end: Long? = null)
 
 /** One value for the page. [time] is null when it stands for a night or for the whole day. */
 class CheckValue(val name: String, val value: String, val time: Long?, val fresh: Boolean, val note: String?, val page: String)
@@ -26,6 +26,9 @@ object FullCheck {
     /** The watch needs a moment until a measurement can be read. */
     private const val AFTER_MS = 45_000L
 
+    /** About as long as one sync takes. */
+    private const val READ_MS = 10_000L
+
     /** Two measurements may stay empty, for example because the arm was moving. */
     const val LIMIT_MS = 21 * 60_000L
 
@@ -39,6 +42,34 @@ object FullCheck {
 
     /** When the next measurement of the watch can be read. */
     fun next(now: Long): Long = ((now - AFTER_MS) / SLOT_MS + 1) * SLOT_MS + AFTER_MS
+
+    /**
+     * When everything will probably be there. Only a measurement made after the tap counts, so it is the first full ten
+     * minutes after [CheckRun.start], or a later one when the watch left a measurement out.
+     */
+    fun ready(run: CheckRun, now: Long): Long {
+        val first = (run.start / SLOT_MS + 1) * SLOT_MS + AFTER_MS + READ_MS
+        return when {
+            run.step == CheckStep.MEASURING -> maxOf(first, run.next + READ_MS)
+            first > now -> first
+            else -> next(now) + READ_MS
+        }
+    }
+
+    /** True when the first measurement after the tap wasn't complete, so that it takes ten minutes more. */
+    fun again(run: CheckRun): Boolean = run.step == CheckStep.MEASURING && run.next + READ_MS > (run.start / SLOT_MS + 1) * SLOT_MS + AFTER_MS + READ_MS
+
+    /** How long it would take, tapped at [now]. */
+    fun wait(now: Long): Long = ready(CheckRun(now, CheckStep.LINKING), now) - now
+
+    /** A timer: 7:05. */
+    fun timer(ms: Long): String = (ms.coerceAtLeast(0) + 999).div(1000).let { "%d:%02d".format(it / 60, it % 60) }
+
+    /** In words: "45 s", "3 min", "3 min 19 s". */
+    fun span(ms: Long): String {
+        val s = ms.coerceAtLeast(0) / 1000
+        return listOfNotNull("${s / 60} min".takeIf { s >= 60 }, "${s % 60} s".takeIf { s < 60 || s % 60 > 0 }).joinToString(" ")
+    }
 
     fun fresh(data: Readings, start: Long): Int = SPOTS.count { t -> data.latest(t).let { it != null && it.time >= start } }
     fun complete(data: Readings, start: Long) = fresh(data, start) == SPOTS.size

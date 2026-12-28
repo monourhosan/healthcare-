@@ -396,9 +396,7 @@ private fun Front(vm: AppViewModel, x: Insights?, modifier: Modifier, scroll: an
                     Dial((s ?: 0) / 100f, SleepPurple, s?.toString() ?: "--", "Sleep", x.today.sleepMin?.let { Scores.hm(it) } ?: "No night yet") { onHealthPage("sleepreport") }
                 }
             }
-            if (Tool.FULL.key !in hidden) androidx.compose.material3.Button(onClick = { vm.hub.startFullCheck(); open(Tool.FULL.key) }, Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.MonitorHeart, null); Spacer(Modifier.width(8.dp)); Text("Collect all biomarkers")
-            }
+            if (Tool.FULL.key !in hidden) FullCheckButton(vm) { open(Tool.FULL.key) }
             LiveRouteCard(vm, open)
             StateCard(vm, x, resting, open)
             TrialCard(vm, open)

@@ -14,6 +14,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.children
 import androidx.lifecycle.ViewModelProvider
 import com.corewatch.companion.data.Backup
+import com.corewatch.companion.insights.CheckRun
+import com.corewatch.companion.insights.CheckStep
+import com.corewatch.companion.insights.FullCheck
 import kotlinx.coroutines.launch
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,7 +36,7 @@ import java.time.Duration
  *
  * Environment: CORE_HEALTH_BACKUP = a backup file with the data to show, CORE_HEALTH_SCREENS = the folder for the pictures,
  * CORE_HEALTH_PAGES = the pages, like "today energy trends:SLEEP" ("dark" and "light" switch the theme on the way, "tap=My_Watch"
- * presses something, and "shot=name" draws what is there then).
+ * presses something, "shot=name" draws what is there then, and "check=MEASURING" shows a full check at that step).
  * The window is as wide as a phone and very tall, so a page is seen as a whole.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -83,10 +86,11 @@ class Screens {
         pages.forEach { page ->
             if (page == "dark" || page == "light") { vm.themeMode.value = if (page == "dark") 2 else 1; theme = if (page == "dark") "-dark" else ""; return@forEach }
             val view = activity.window.decorView
-            if (page.startsWith("tap=")) tap(view, page.removePrefix("tap=").replace('_', ' '))
+            if (page.startsWith("check=")) System.currentTimeMillis().let { hub.fullCheck.value = CheckRun(it - 95_000, CheckStep.valueOf(page.removePrefix("check=")), FullCheck.next(it), it) }
+            else if (page.startsWith("tap=")) tap(view, page.removePrefix("tap=").replace('_', ' '))
             else if (!page.startsWith("shot=")) controller.newIntent(Intent().putExtra(MainActivity.EXTRA_PAGE, page))
             repeat(16) { looper.idleFor(Duration.ofMillis(60)); Thread.sleep(6) }
-            if (page.startsWith("tap=")) return@forEach
+            if (page.startsWith("tap=") || page.startsWith("check=")) return@forEach
             val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(picture))
             File(folder, page.removePrefix("shot=").replace(':', '-') + theme + ".png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,7 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.corewatch.companion.AppViewModel
 import com.corewatch.companion.data.LogEntry
 import com.corewatch.companion.data.LogKind
@@ -71,11 +75,12 @@ import com.corewatch.companion.data.Logs
 import com.corewatch.companion.data.ReadingType
 import com.corewatch.companion.data.toDay
 import com.corewatch.companion.insights.Baseline
+import com.corewatch.companion.insights.CheckRun
 import com.corewatch.companion.insights.CheckStep
 import com.corewatch.companion.insights.CheckValue
+import com.corewatch.companion.insights.Checks
 import com.corewatch.companion.insights.ChestPulse
 import com.corewatch.companion.insights.ChestResult
-import com.corewatch.companion.insights.Checks
 import com.corewatch.companion.insights.CuffState
 import com.corewatch.companion.insights.FullCheck
 import com.corewatch.companion.insights.HeartMath
@@ -90,9 +95,6 @@ import com.corewatch.companion.insights.Pressure
 import com.corewatch.companion.insights.Sex
 import com.corewatch.companion.insights.WalkTest
 import com.corewatch.companion.phone.ChestSensor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -101,6 +103,9 @@ import java.time.format.FormatStyle
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 // Everything measurable about the body on one page, and the pages on which the user measures what the watch can't.
 
@@ -224,6 +229,54 @@ private fun ValueRows(rows: List<CheckValue>, times: Times, now: Long, open: (St
     }
 }
 
+/** The time, once a second while [fast], otherwise every ten seconds; only while the app is on the screen. */
+@Composable
+private fun rememberTick(fast: Boolean): Long {
+    val owner = LocalLifecycleOwner.current
+    val now by produceState(System.currentTimeMillis(), owner, fast) {
+        val step = if (fast) 1_000L else 10_000L
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(step - value % step)
+            }
+        }
+    }
+    return now
+}
+
+private fun about(now: Long) = "Takes about ${(FullCheck.wait(now) / 60_000.0).roundToInt().coerceAtLeast(1)} min now"
+
+/** The button on the Today tab: before the tap how long it will take, after it the time that is left. */
+@Composable
+internal fun FullCheckButton(vm: AppViewModel, open: () -> Unit) {
+    val run by vm.hub.fullCheck.collectAsStateWithLifecycle()
+    val r = run?.takeIf { it.step.busy }
+    val now = rememberTick(r != null)
+    Button(onClick = { vm.hub.startFullCheck(); open() }, Modifier.fillMaxWidth()) {
+        Icon(Icons.Filled.MonitorHeart, null)
+        Spacer(Modifier.width(12.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            val left = r?.let { FullCheck.ready(it, now) - now }
+            Text(if (r == null) "Collect all biomarkers" else "Collecting your biomarkers")
+            Text(if (left == null) about(now) else if (left > 0) "${FullCheck.timer(left)} left" else "Any moment now", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** The countdown on the page while a check is going on. */
+@Composable
+private fun CheckCountdown(r: CheckRun) {
+    val now = rememberTick(true)
+    val ready = FullCheck.ready(r, now)
+    val left = ready - now
+    if (left > 0) BigValue(FullCheck.timer(left), "minutes left", MaterialTheme.colorScheme.onSurface)
+    else BigValue("Any moment now", "", MaterialTheme.colorScheme.onSurface)
+    LinearProgressIndicator(progress = { ((now - r.start).toFloat() / (ready - r.start)).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+    Dim("Started ${FullCheck.span(now - r.start)} ago")
+    if (FullCheck.again(r)) Text("The watch left a measurement out, so it takes up to 10 minutes more.")
+}
+
 @Composable
 internal fun FullCheckPage(vm: AppViewModel, x: Insights, open: (String) -> Unit) {
     val run by vm.hub.fullCheck.collectAsStateWithLifecycle()
@@ -240,6 +293,7 @@ internal fun FullCheckPage(vm: AppViewModel, x: Insights, open: (String) -> Unit
     SectionCard {
         val fresh = r?.let { FullCheck.fresh(data, it.start) } ?: 0
         BigValue("${(spots.map { it.name } + day.map { it.name } + marks.map { it.name }).distinct().size}", "values from the watch", MaterialTheme.colorScheme.onSurface)
+        if (r?.step?.busy == true) CheckCountdown(r)
         when (r?.step) {
             null -> Text("One tap reads everything the watch has stored. Then the app waits for its next measurement of heart rate, oxygen and blood pressure.")
             CheckStep.LINKING -> Text("Looking for the watch…")
@@ -249,15 +303,17 @@ internal fun FullCheckPage(vm: AppViewModel, x: Insights, open: (String) -> Unit
                 if (worn == false) Text("The watch doesn't seem to be on your wrist. Put it on snugly.", color = ink(PoorRed))
                 else Dim("Sit still, with the watch snug and your arm on a table. You can leave this page, the app goes on.")
             }
-            CheckStep.DONE -> Text("Done. Heart rate, oxygen and blood pressure were measured after you tapped.")
+            CheckStep.DONE -> Text("Done${r.end?.let { " in ${FullCheck.span(it - r.start)}" }.orEmpty()}. Heart rate, oxygen and blood pressure were measured after you tapped.")
             CheckStep.PARTLY -> Text("Everything stored has been read, but only $fresh of 3 new measurements came. The watch leaves one out when the arm moves or the watch sits loosely.")
             CheckStep.NOT_WORN -> Text("Everything stored has been read. Nothing new was measured, because the watch doesn't seem to be on your wrist.")
             CheckStep.BLUETOOTH_OFF -> Text("Bluetooth is off. Switch it on and try again. Below is what the app already has.", color = ink(PoorRed))
             CheckStep.NO_WATCH -> Text("Choose your watch first: My Watch > General > Scan nearby.", color = ink(PoorRed))
             CheckStep.NO_ANSWER -> Text("The watch didn't answer. Tap it to wake it, keep it near the phone and try again. Below is what the app already has.", color = ink(PoorRed))
         }
-        if (r?.step?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else Button(onClick = { vm.hub.startFullCheck() }, Modifier.fillMaxWidth()) { Text(if (r == null) "Collect all biomarkers" else "Collect again") }
+        if (r?.step?.busy != true) {
+            Button(onClick = { vm.hub.startFullCheck() }, Modifier.fillMaxWidth()) { Text(if (r == null) "Collect all biomarkers" else "Collect again") }
+            Dim(about(rememberTick(false)) + ", because the watch measures every 10 minutes.")
+        }
     }
     if (spots.isNotEmpty()) SectionCard { Title("Latest measurements"); ValueRows(spots, times, now, open) }
     SectionCard { Title("Last night and today"); ValueRows(day, times, now, open) }

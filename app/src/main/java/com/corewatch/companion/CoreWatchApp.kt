@@ -606,7 +606,7 @@ class WatchHub(private val app: Application) {
     fun startFullCheck() {
         if (checking?.isActive == true) return
         val start = System.currentTimeMillis()
-        fun at(s: CheckStep, next: Long = 0L) { fullCheck.value = CheckRun(start, s, next) }
+        fun at(s: CheckStep, next: Long = 0L) { fullCheck.value = CheckRun(start, s, next, if (s.busy) null else System.currentTimeMillis()) }
         checking = scope.launch {
             if (prefs.watchAddress.isEmpty()) return@launch at(CheckStep.NO_WATCH)
             at(CheckStep.LINKING)
