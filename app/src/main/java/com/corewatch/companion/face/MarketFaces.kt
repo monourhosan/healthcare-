@@ -100,13 +100,19 @@ class MarketFaces(private val context: Context) {
     companion object {
         private const val UI = 2560
         /** Raise by 1 whenever anything in assets/faces/ changes. */
-        private const val BUNDLE_VERSION = 27
+        private const val BUNDLE_VERSION = 28
 
         /** The [BUNDLE_VERSION] that brought [NEW_FACES]. It stays when a later version only rebuilds faces. */
-        private const val NEW_SINCE = 27
+        private const val NEW_SINCE = 28
 
         /** The newest faces, in the order the gallery shows them. */
         private val NEW_FACES = listOf(
+            "Outline Echo Red", "Outline Echo Lime", "Outline Echo Aqua", "Outline Neon Red", "Outline Neon Pink",
+            "Outline Neon Green", "Outline Fill Red", "Outline Fill Gold", "Outline Fill Blue", "Outline Shadow Red",
+            "Outline Shadow Orange", "Outline Shadow Mint", "Outline Lean Red", "Outline Lean Lime", "Outline Lean Violet",
+            "Bokeh Tall Green", "Bokeh Tall Blue", "Bokeh Tall Rose", "Bokeh Right Green", "Bokeh Right Gold",
+            "Bokeh Right Violet", "Bokeh Rise Green", "Bokeh Rise Fire", "Bokeh Rise Aqua", "Bokeh Ring Green",
+            "Bokeh Ring Pink", "Bokeh Ring Blue", "Bokeh Mix Aurora", "Bokeh Mix Sunset", "Bokeh Mix Candy",
             "Volt Cut Lime", "Volt Cut Coral", "Volt Cut Blue", "Volt Stripe Lime", "Volt Stripe Red",
             "Volt Stripe Aqua", "Volt Inline Lime", "Volt Inline Orange", "Volt Inline Violet", "Volt Top Lime",
             "Volt Top Pink", "Volt Top Mint", "Volt Slim Lime", "Volt Slim Rose", "Volt Slim Sky",
