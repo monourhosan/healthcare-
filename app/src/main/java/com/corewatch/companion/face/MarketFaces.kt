@@ -100,13 +100,19 @@ class MarketFaces(private val context: Context) {
     companion object {
         private const val UI = 2560
         /** Raise by 1 whenever anything in assets/faces/ changes. */
-        private const val BUNDLE_VERSION = 26
+        private const val BUNDLE_VERSION = 27
 
         /** The [BUNDLE_VERSION] that brought [NEW_FACES]. It stays when a later version only rebuilds faces. */
-        private const val NEW_SINCE = 26
+        private const val NEW_SINCE = 27
 
         /** The newest faces, in the order the gallery shows them. */
         private val NEW_FACES = listOf(
+            "Volt Cut Lime", "Volt Cut Coral", "Volt Cut Blue", "Volt Stripe Lime", "Volt Stripe Red",
+            "Volt Stripe Aqua", "Volt Inline Lime", "Volt Inline Orange", "Volt Inline Violet", "Volt Top Lime",
+            "Volt Top Pink", "Volt Top Mint", "Volt Slim Lime", "Volt Slim Rose", "Volt Slim Sky",
+            "Arcs Dots Classic", "Arcs Dots Ocean", "Arcs Dots Neon", "Arcs Open Classic", "Arcs Open Sunset",
+            "Arcs Open Mint", "Arcs Smile Classic", "Arcs Smile Neon", "Arcs Smile Ice", "Arcs Tall Classic",
+            "Arcs Tall Volt", "Arcs Tall Candy", "Arcs Edge Classic", "Arcs Edge Ocean", "Arcs Edge Sunset",
             "Outline Swap Red", "Outline Swap Lime", "Outline Swap Sky", "Outline Stack Red", "Outline Stack Gold", "Outline Stack Mint",
             "Lean Rail Lime", "Lean Rail Orange", "Lean Rail Pink", "Lean Rush Lime", "Lean Rush Red", "Lean Rush Blue",
             "Disc Core Yellow", "Disc Core Orange", "Disc Core Mint", "Disc Pair Yellow", "Disc Pair Coral", "Disc Pair Aqua",

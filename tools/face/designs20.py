@@ -116,7 +116,7 @@ def volt_vital(col, side):
 
 # ================================================================ Activity Arcs
 
-def arcs(c, bg, els, x, y, radii, w, a0, a1, cols, box):
+def arcs(c, bg, els, x, y, radii, w, a0, a1, cols, box, draw=level_line):
     """Outer arc: battery. Middle: full. Inner: the week. box(r) is the part of the screen that holds an arc of that size."""
     outer, mid, inner = (ring_part(r, a0, a1, x, y) for r in radii)
     assert (radii[2] + w / 2) * 1.42 < radii[0] - w / 2 + 1
@@ -127,10 +127,10 @@ def arcs(c, bg, els, x, y, radii, w, a0, a1, cols, box):
         return max(0, int(q[0])), max(0, int(q[1])), min(W, math.ceil(q[2])), min(H, math.ceil(q[3]))
 
     def battery_(c, v):
-        level_line(c, outer, v, w, A, dim(A, .22))
-        limb(c, mid, w, B)
+        draw(c, outer, v, w, A, dim(A, .22))
+        draw(c, mid, 1, w, B, B)
     levels(bg, els, cut(radii[0]), battery_)
-    week_picture(bg, els, cut(radii[2]), lambda c, n, name, spec: level_line(c, inner, n / 7, w, C_, dim(C_, .22)))
+    week_picture(bg, els, cut(radii[2]), lambda c, n, name, spec: draw(c, inner, n / 7, w, C_, dim(C_, .22)))
     for e in els[-2:]:
         e.glyphs.images = [flat(i, (A, B, C_, dim(A, .22), dim(C_, .22), BK), 14) for i in e.glyphs.images]
 
