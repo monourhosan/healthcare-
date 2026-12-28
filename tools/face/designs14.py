@@ -91,6 +91,17 @@ def drawn(paths, gw, gh, w, h, pen_w):
     return out
 
 
+def hollow(paths, gw, gh, w, h, pen_w, line):
+    """What lies inside an outline that wide, for the same digits as drawn(): closed at the open ends too."""
+    k, out = 6, []
+    for m in drawn([[[(x * k, y * k) for x, y in ln] for ln in g] for g in paths], gw * k, gh * k, w * k, h * k, pen_w * k):
+        pad = Image.new('L', (m.width + 40, m.height + 40), 0)
+        pad.paste(m, (20, 20))
+        pad = pad.filter(ImageFilter.MinFilter(2 * round(line * k) + 1)).crop((20, 20, 20 + m.width, 20 + m.height))
+        out.append(pad.resize((gw, gh), Image.LANCZOS))
+    return out
+
+
 def tall_paths(w, h, p, hook=.68):
     """Narrow digits with round heads, after the photo's 0, 2, 8 and 9. hook: where the foot of the 2 ends."""
     r, e = w / 2, p / 2
@@ -370,11 +381,11 @@ def pill():
 
 # ================================================================ photo 5: the tall hour
 
-def tall():
-    STONE, SILVER_, GREEN = (76, 78, 74), (166, 162, 165), (212, 255, 62)
+def tall(GREEN=(212, 255, 62), MARK=(255, 110, 30)):
+    STONE, SILVER_ = (76, 78, 74), (166, 162, 165)
     c = Canvas(BK)
     for x in (216, 224):
-        c.poly([(x + 2.4, 45), (x + 7.4, 45), (x + 5, 56), (x, 56)], (255, 110, 30))
+        c.poly([(x + 2.4, 45), (x + 7.4, 45), (x + 5, 56), (x, 56)], MARK)
     c.d.text((131 * S, 268 * S), '%', font=R(10 * S, 500), fill=SILVER_, anchor='lm')
     bg, els = c.done(), []
     big = drawn(tall_paths(31.5, 230.5, 15.5, hook=.9), 54, 248, 31.5, 230.5, 15.5)

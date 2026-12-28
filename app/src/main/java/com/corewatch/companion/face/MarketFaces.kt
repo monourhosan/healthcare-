@@ -100,19 +100,19 @@ class MarketFaces(private val context: Context) {
     companion object {
         private const val UI = 2560
         /** Raise by 1 whenever anything in assets/faces/ changes. */
-        private const val BUNDLE_VERSION = 24
+        private const val BUNDLE_VERSION = 25
 
         /** The [BUNDLE_VERSION] that brought [NEW_FACES]. It stays when a later version only rebuilds faces. */
-        private const val NEW_SINCE = 24
+        private const val NEW_SINCE = 25
 
         /** The newest faces, in the order the gallery shows them. */
         private val NEW_FACES = listOf(
-            "Week Strip", "Twelve Rays", "Bar Field", "Side Rings", "Green Slider", "Red Column",
-            "Pie Clock", "Red Hand", "Thin Red", "Blue Arrow", "Orange Minute", "Word Stack",
-            "Word List", "Night Scale", "Two Routes", "Blue Crescent", "Night Arc", "Yellow Needle",
-            "Split Line", "Dot Rows", "Red Moon", "Violet Ring", "Triple Stripe", "Red Outline",
-            "Subdial Snow", "Subdial Jet", "Subdial Steel", "Go Green", "Go Orange", "Petal Rose",
-            "Petal Silver",
+            "Fade Sunset", "Fade Aurora", "Fade Ice", "Horizon Lime", "Horizon Red",
+            "Horizon Sky", "Slant Lime", "Slant Orange", "Slant Aqua", "Slender Rose",
+            "Slender Gold", "Slender Mint", "Cockpit Red", "Cockpit Lime", "Cockpit Teal",
+            "Halo Lime", "Halo Rose", "Halo Blue", "Tall Outline Lime", "Tall Outline Blue",
+            "Tall Outline Orange", "Volt Tall Red", "Volt Tall Aqua", "Volt Tall Orange", "Bokeh Blue",
+            "Bokeh Rose", "Bokeh Gold", "Arcs Ocean", "Arcs Candy", "Arcs Lime",
         )
 
         /** True for the faces that came with the latest version of the app. */

@@ -203,22 +203,24 @@ def triple_stripe():
     return bg, els + [orbit_dot(SECOND, 94, 2.6, WHITE)]
 
 
-def red_outline():
+def red_outline(RED_=(250, 6, 6), line=WHITE, closed=False):
     c = Canvas(BK)
     txt(c, 54, 249, '/', (23, 600), WHITE); shoe(c, 142, 249, 10, WHITE)
     bg, els = c.done(), []
     p, gw, gh = 18, 56, 178
     m = drawn(tall_paths(34, gh - p - 2, p, hook=.98), gw, gh, 34, gh - p - 2, p)
     thin = drawn(tall_paths(34, gh - p - 2, p, hook=.98), gw, gh, 34, gh - p - 2, p - 4.4)
-    place(bg, els, HOUR, 6, 104, m, (250, 6, 6), LEFT)
-    e = place(bg, els, MINUTE, 122, 104, m, WHITE, LEFT)
+    if closed:
+        thin = hollow(tall_paths(34, gh - p - 2, p, hook=.98), gw, gh, 34, gh - p - 2, p, 2.2)
+    place(bg, els, HOUR, 6, 104, m, RED_, LEFT)
+    e = place(bg, els, MINUTE, 122, 104, m, line, LEFT)
     for im, i in zip(e.glyphs.images, thin):
         im.paste(BK, (0, 0, *im.size), i)
     f = R(23, 600)
     live(bg, els, WEEKDAY, 14, 217, f, WHITE, LEFT)
     date(bg, els, 54, 249, f, WHITE, 5)
     live(bg, els, STEPS, 158, 249, f, WHITE, LEFT)
-    live(bg, els, SECOND, 158, 217, f, (250, 6, 6), LEFT)
+    live(bg, els, SECOND, 158, 217, f, RED_, LEFT)
     return bg, els
 
 

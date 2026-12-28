@@ -107,9 +107,8 @@ def dot_vortex():
     return bg, els + [hand(HOUR, bar(58), X, Y), hand(MINUTE, bar(94), X, Y), hand(SECOND, art_hand(108, 27, sec, 16, BK), X, Y)]
 
 
-def green_bokeh():
-    GREEN = (42, 240, 92)
-    rnd = random.Random(7)
+def green_bokeh(GREEN=(42, 240, 92), glow=(10, 122, 74), seed=7):
+    rnd = random.Random(seed)
     light = np.zeros((H, W, 3))
     yy, xx = np.mgrid[0:H, 0:W]
     keep = ((8, 66, 142, 214), (142, 110, 222, 170))
@@ -122,7 +121,7 @@ def green_bokeh():
             continue
         r = np.hypot(xx - x, yy - y)
         disc = np.clip((q - r) / 1.6 + .5, 0, 1) * (.75 + .25 * (r / q)) + np.exp(-(r / q / 1.5) ** 2) * .18
-        light += disc[..., None] * np.array([10, 122, 74]) * rnd.uniform(.25, .85) * (1.15 - d / 150)
+        light += disc[..., None] * np.array(glow) * rnd.uniform(.25, .85) * (1.15 - d / 150)
         done += 1
     for b in keep:                                                # flat black where live fields stand
         light[b[1]:b[3], b[0]:b[2]] = 0
@@ -182,11 +181,11 @@ def spokes(turning):
     return bg, els + text + [hand(MINUTE, now(60, 84, 2.8)), hand(SECOND, now(90, 118, 3.2))]
 
 
-def activity_arcs():
-    ASH, RED_, X, Y = (142, 142, 147), (255, 84, 32), 128, 166
+def activity_arcs(ASH=(142, 142, 147), RED_=(255, 84, 32), IN=(250, 250, 252), dot=(255, 226, 206)):
+    X, Y = 128, 166
     c = Canvas(BK)
     c.im.paste(ramp((W * S, 90 * S), [(30, 30, 31), (8, 8, 8), BK]), (0, 0)); c.d = ImageDraw.Draw(c.im)
-    for r, col in ((53, RED_), (29, (250, 250, 252))):
+    for r, col in ((53, RED_), (29, IN)):
         limb(c, ring_part(r, 0, 270, X, Y), 22, col)
     c.d.text((26 * S, 42 * S), 'Activity', font=R(19 * S, 500), fill=(226, 226, 228), anchor='lm')
     battery(c, 100, 89, 8, ASH)
@@ -198,7 +197,7 @@ def activity_arcs():
 
     def outer(c, v):
         level_line(c, turn, v, 22, ASH, (38, 38, 40))
-        for r, col in ((53, RED_), (29, (250, 250, 252))):       # the box covers these two
+        for r, col in ((53, RED_), (29, IN)):       # the box covers these two
             limb(c, ring_part(r, 0, 270, X, Y), 22, col)
     levels(bg, els, (X - 89, Y - 89, X + 90, Y + 90), outer)
     f = R(18, 500, 90)
@@ -210,7 +209,7 @@ def activity_arcs():
     live(bg, els, MINUTE, 173, 42, f, WHITE, LEFT)
 
     def now(d, cx, py, k):
-        d.ellipse((cx - 5 * k, py - 58 * k, cx + 5 * k, py - 48 * k), fill=(255, 226, 206))
+        d.ellipse((cx - 5 * k, py - 58 * k, cx + 5 * k, py - 48 * k), fill=dot)
     return bg, els + [hand(SECOND, art_hand(58, 2, now, 14, RED_), X, Y)]
 
 

@@ -38,7 +38,7 @@ new chat. Start a new chat with: *"Read docs/TECHNICAL_NOTES.md and continue"*.
 - **Month report:** the columns "Before" and "Change" only show when there is an earlier month, and a table that goes on over the page has its heading again (`Sheet.table`).
 - **Numbers in use:** notifications 11 to 13 (`Reminders`), 31 to 42 (`Nudges`), 51 and 52 (routes), 53 (coach); alarm codes 21 to 24 (`Nudges`), 25 (`SyncAlarm`). New `LogKind`s `FEELING`, `ROUTE`, `EXPERIMENT` (id `<trial>;<night>`), `MOMENT` (id `moment-<from>`): never rename.
 - **Adding a page:** an entry in `enum class Tool` (or the key in `PAGES`) in `ui/TodayScreen.kt`, a branch in `when (page)`, a line in `status()` and in `inUse()`.
-- **Checked:** 272 unit tests; about 50 pages opened in the minified test copy on the phone, 40 looked at in light and 17 in dark. **Not tested:** real GPS, voice and vibration on a real walk, a night with the sleeping phone, the new Health Connect permissions, the weekly backup into a real folder.
+- **Checked:** 273 unit tests; about 50 pages opened in the minified test copy on the phone, 40 looked at in light and 17 in dark. **Not tested:** real GPS, voice and vibration on a real walk, a night with the sleeping phone, the new Health Connect permissions, the weekly backup into a real folder.
 
 ## Status (25 Dec 2026)
 
@@ -70,6 +70,12 @@ new chat. Start a new chat with: *"Read docs/TECHNICAL_NOTES.md and continue"*.
 - **Lists:** group chips and colours work together. Designs with several colours take one tile ("5 colours"); New, Recently installed, Favorites, a colour or a search show every face.
 - **Colours** are read from the preview pictures at every app start (`face/FaceColour.kt`), so imported faces have them too. The search knows them as well.
 - **Fixed:** "Same design, other colours" went by the first word only, so Red Hand and Red Moon, or all the Volt faces, counted as one design. A new face whose first word is taken by another design belongs in `SHARED_WORDS` or `DESIGNS` (`face/FaceLists.kt`).
+
+**28 Dec: 30 faces in the manner of the favourites (version 2.2).** `tools/face/designs19.py`: six new layouts in three colours each (Fade, Horizon, Slant, Slender, Cockpit, Halo) and three new colours each for Red Outline (Tall Outline), Volt Tall, Green Bokeh (Bokeh) and Activity Arcs (Arcs). All drawn here; public galleries only gave ideas.
+- The four older drawing functions take colours now; without them they draw the same picture as before (compared).
+- `hollow` (designs14.py) gives an outline that is closed at the open ends of a digit too. Red Outline itself was left as it is.
+- `flat` (designs19.py) turns almost equal pixels into equal ones: Halo went from 388 to 302 KB.
+- `BUNDLE_VERSION` 25. All 30 pass `check_ui.py`. Not yet looked at on the watch.
 
 **25 Dec: 31 faces after the user's seventh set of photos (version 1.9.8).** `tools/face/designs17.py` (15) and `designs18.py` (16): Week Strip, Twelve Rays, Bar Field, Side Rings, Green Slider, Red Column, Pie Clock, Red Hand, Thin Red, Blue Arrow, Orange Minute, Word Stack, Word List, Night Scale, Two Routes, Blue Crescent, Night Arc, Yellow Needle, Split Line, Dot Rows, Red Moon, Violet Ring, Triple Stripe, Red Outline, Subdial Snow, Subdial Jet, Subdial Steel, Go Green, Go Orange, Petal Rose, Petal Silver.
 - **A digit needn't look like one:** a field draws picture n for the digit n. Pies (Pie Clock), bars (Bar Field), dots (Dot Rows) and number words (Word Stack, Word List) are exact and live this way.

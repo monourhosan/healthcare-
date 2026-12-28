@@ -53,7 +53,8 @@ object FaceLists {
     private val DESIGNS = mapOf(
         "Chrono White" to "Chrono White", "Compass Duo" to "Compass Duo", "Duo Teal" to "Compass Duo", "Duo Blue" to "Duo Blue",
         "Split Grey" to "Split Grey", "Split Line" to "Split Line", "Tall Numerals" to "Tall Numerals", "Tall Ice" to "Tall Numerals",
-        "World Ring" to "World Ring", "World Bronze" to "World Ring",
+        "World Ring" to "World Ring", "World Bronze" to "World Ring", "Red Outline" to "Tall Outline *", "Volt Tall" to "Volt Tall *",
+        "Green Bokeh" to "Bokeh *", "Activity Arcs" to "Arcs *",
     )
 
     /** What faces of the same design have in common: the name without its last word, the colour ("Globe Blue", "Globe White"). */

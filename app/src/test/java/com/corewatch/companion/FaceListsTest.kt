@@ -98,4 +98,13 @@ class FaceListsTest {
         assertEquals(bundled.toSet(), FaceLists.toCopy(bundled, setOf("Old"), 12, 14, latest).toSet())
         assertEquals(bundled.toSet(), FaceLists.toCopy(bundled, emptySet(), null, 14, latest).toSet())
     }
+
+    @Test
+    fun `new colours of a favourite are found beside it`() {
+        val all = listOf("Red Outline", "Tall Outline Lime", "Volt Tall", "Volt Tall Red", "Volt Run", "Green Bokeh", "Bokeh Blue", "Activity Arcs", "Arcs Ocean").map { face(it) }
+        assertEquals(listOf("Tall Outline Lime"), FaceLists.similar(all[0], all).names())
+        assertEquals(listOf("Volt Tall Red"), FaceLists.similar(all[2], all).names())
+        assertEquals(listOf("Bokeh Blue"), FaceLists.similar(all[5], all).names())
+        assertEquals(listOf("Activity Arcs"), FaceLists.similar(all[8], all).names())
+    }
 }
